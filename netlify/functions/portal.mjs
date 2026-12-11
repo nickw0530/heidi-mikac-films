@@ -1,7 +1,7 @@
 import {AGREEMENT_CYCLE,currentAgreementKey} from '../lib/agreement-cycle.mjs';
 import {manualAgreementKey,resourceTrackingKey,normalizePaperworkReason,manualPaperworkStatus,readAgreementTracking} from '../lib/paperwork.mjs';
 import {COUNTERSIGN_EMAIL} from '../lib/signing.mjs';
-import {isCallSheet,validShootDate,callSheetTitle,createCallSheetLink,callSheetEmail,callSheetLinkKey,recordCallSheetOpen,callSheetOpens,clearCallSheetOpens,callSheetNotice} from '../lib/call-sheets.mjs';
+import {isCallSheet,validShootDate,validShootRange,callSheetTitle,createCallSheetLink,callSheetEmail,callSheetLinkKey,recordCallSheetOpen,callSheetOpens,clearCallSheetOpens,callSheetNotice} from '../lib/call-sheets.mjs';
 import {isPractice,practiceName} from '../lib/practice.mjs';
 import {adminActions} from '../lib/admin-actions.mjs';
 import {adminProfileCandidates,adminProfileOwner,adminProfilesKey,loadAdminProfiles} from '../lib/admin-profiles.mjs';
@@ -1579,22 +1579,24 @@ export default async function handle(req, context) {
     requireThat(bytes.subarray(0,5).toString()==='%PDF-','Choose a PDF.');
     const shootDate=url.searchParams.get('shootDate')||'';
     requireThat(validShootDate(shootDate),'Choose the shoot date.');
+    const endDate=url.searchParams.get('endDate')||'';
+    requireThat(validShootRange(shootDate,endDate),'Choose a last shoot day after the first one, within 31 days.');
     const note=url.searchParams.get('text')?.trim()||'';
     requireThat(note.length<=1000,'Keep the message with a call sheet within 1,000 characters.');
     const group=await recipients(url.searchParams.get('audience'),url.searchParams.getAll('recipient'));
-    // Each upload for the same day is the next revision and takes the earlier one's place.
-    const sameDay=(await list('resources/')).filter(r=>isCallSheet(r)&&r.shootDate===shootDate);
+    // Each upload for the same day or range is the next revision and takes the earlier one's place.
+    const sameDay=(await list('resources/')).filter(r=>isCallSheet(r)&&r.shootDate===shootDate&&(r.endDate||'')===endDate);
     const revision=sameDay.reduce((highest,r)=>Math.max(highest,r.revision||1),0)+1;
     const id=randomUUID(),notified=group.recipients.filter(m=>m.email);
-    const sheet={id,title:callSheetTitle(shootDate,revision),...(note?{text:note}:{}),audience:group.audience,type:'PDF',kind:'callsheet',shootDate,revision,recipients:notified.map(m=>m.id),created:Date.now()};
+    const sheet={id,title:callSheetTitle(shootDate,revision,endDate),...(note?{text:note}:{}),audience:group.audience,type:'PDF',kind:'callsheet',shootDate,...(endDate?{endDate}:{}),revision,recipients:notified.map(m=>m.id),created:Date.now()};
     await store.set('files/'+id,bytes);await set('resources/'+id,sheet);
     for(const prior of sameDay.filter(r=>!r.supersededBy))await set('resources/'+prior.id,{...prior,supersededBy:id});
     // Live email goes out from the published site only. A preview returns its links for checking.
     const origin=production?'https://heidimikacfilms.com':url.origin,previewLinks=[];
     for(const m of notified){
-      const link=await createCallSheetLink(rawStore,{origin,production:productionId,resource:id,member:m.id,shootDate});
+      const link=await createCallSheetLink(rawStore,{origin,production:productionId,resource:id,member:m.id,shootDate,endDate});
       if(!production){previewLinks.push({member:m.id,link});continue;}
-      const {subject,text}=callSheetEmail({film,shootDate,revision,note,link});
+      const {subject,text}=callSheetEmail({film,shootDate,endDate,revision,note,link});
       // The board entry travels with the email so the mail worker re-checks the audience at send time.
       await enqueue(store,m,id,subject,text,0,{resourceKey:scoped('resources/'+id),production:productionId});
     }

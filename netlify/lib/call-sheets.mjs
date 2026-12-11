@@ -17,21 +17,30 @@ export function validShootDate(value){
 export function shootDateLabel(value,style='long'){
  return new Date(value+'T12:00:00Z').toLocaleDateString('en-US',{weekday:style,month:style,day:'numeric',timeZone:'UTC'});
 }
-export function callSheetTitle(shootDate,revision=1){
- return 'Call sheet · '+shootDateLabel(shootDate)+(revision>1?' · Revision '+revision:'');
+// A call sheet covers one shoot day, or a range when it has a later end date.
+export const MAX_CALL_SHEET_DAYS=31;
+export function validShootRange(shootDate,endDate){
+ if(!validShootDate(shootDate))return false;
+ if(!endDate)return true;
+ if(!validShootDate(endDate)||endDate<=shootDate)return false;
+ return (Date.parse(endDate)-Date.parse(shootDate))/DAY<MAX_CALL_SHEET_DAYS;
 }
-// The link stops working a week after the shoot day ends in Indiana (UTC-5 is the later of its offsets).
-export const callSheetLinkExpiry=shootDate=>Date.parse(shootDate+'T23:59:59-05:00')+CALL_SHEET_LINK_DAYS*DAY;
+export const shootRangeLabel=(shootDate,endDate,style='long')=>shootDateLabel(shootDate,style)+(endDate?' to '+shootDateLabel(endDate,style):'');
+export function callSheetTitle(shootDate,revision=1,endDate=''){
+ return 'Call sheet · '+shootRangeLabel(shootDate,endDate)+(revision>1?' · Revision '+revision:'');
+}
+// The link stops working a week after the last shoot day ends in Indiana (UTC-5 is the later of its offsets).
+export const callSheetLinkExpiry=(shootDate,endDate='')=>Date.parse((endDate||shootDate)+'T23:59:59-05:00')+CALL_SHEET_LINK_DAYS*DAY;
 
-export async function createCallSheetLink(rawStore,{origin,production,resource,member,shootDate}){
+export async function createCallSheetLink(rawStore,{origin,production,resource,member,shootDate,endDate}){
  const token=randomBytes(32).toString('hex');
- await rawStore.setJSON(callSheetLinkKey(token),{production,resource,member,expires:callSheetLinkExpiry(shootDate),created:Date.now()});
+ await rawStore.setJSON(callSheetLinkKey(token),{production,resource,member,expires:callSheetLinkExpiry(shootDate,endDate),created:Date.now()});
  return origin+'/call-sheet/'+token;
 }
 
-export function callSheetEmail({film,shootDate,revision,note,link}){
- const day=shootDateLabel(shootDate);
- const subject='Call sheet · '+shootDateLabel(shootDate,'short')+(revision>1?' · Revision '+revision:'')+' · '+film;
+export function callSheetEmail({film,shootDate,endDate,revision,note,link}){
+ const day=shootRangeLabel(shootDate,endDate);
+ const subject='Call sheet · '+shootRangeLabel(shootDate,endDate,'short')+(revision>1?' · Revision '+revision:'')+' · '+film;
  const text=[
   revision>1?'Revision '+revision+' of the '+film+' call sheet for '+day+' is ready. It replaces the earlier version.':'Your '+film+' call sheet for '+day+' is ready.',
   note,

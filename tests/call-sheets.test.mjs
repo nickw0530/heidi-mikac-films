@@ -172,6 +172,26 @@ test('the link works through the /call-sheet/ path the email uses',async()=>{
  assert.equal((await handle(new Request('https://heidimikacfilms.com/call-sheet/'+'0'.repeat(64)))).status,404);
 });
 
+test('a call sheet can cover a range of shoot days',async()=>{
+ const context=await fixture();
+ const result=await post({shootDate:'2026-12-11',endDate:'2026-12-13',audience:'all'},pdf('Weekend'));
+ assert.equal(result.status,200,JSON.stringify(result.data));
+ const [,,event,subject,text]=context.mail[0];
+ assert.equal(subject,'Call sheet · Fri, Dec 11 to Sun, Dec 13 · Written in the Dark');
+ assert.ok(text.startsWith('Your Written in the Dark call sheet for Friday, December 11 to Sunday, December 13 is ready.'),text);
+ const sheet=await context.store.get('resources/'+event);
+ assert.equal(sheet.title,'Call sheet · Friday, December 11 to Sunday, December 13');assert.equal(sheet.endDate,'2026-12-13');
+ assert.equal((await context.store.get(callSheetLinkKey(linkToken(context.mail[0])))).expires,callSheetLinkExpiry('2026-12-11','2026-12-13'));
+ // The same range is the next revision; a single day on the first date is its own call sheet.
+ assert.equal((await post({shootDate:'2026-12-11',endDate:'2026-12-13',audience:'all'})).data.revision,2);
+ assert.equal((await post({shootDate:'2026-12-11',audience:'all'})).data.revision,1);
+ const sheets=(await call('home',{who:'actor'})).data.resources;
+ const card=memberCallSheetCard(sheets,{escape:String,url:(a,id)=>'?'+a+'='+id,today:'2026-12-13'});
+ assert.ok(card.includes('NEXT SHOOT DAYS')&&card.includes('Friday, December 11 to Sunday, December 13'),'It stays the next call sheet through its last day.');
+ assert.equal(currentCallSheets(sheets,'2026-12-14').upcoming.length,0);
+ for(const endDate of ['2026-12-10','2026-12-11','2027-01-20','nope'])assert.equal((await post({shootDate:'2026-12-11',endDate,audience:'all'})).status,400,endDate);
+});
+
 test('shoot dates are real calendar days',()=>{
  assert.ok(validShootDate('2027-01-09'));
  for(const value of ['2027-1-9','2027-13-01','2027-02-29','',null,'2027-01-09T00:00'])assert.equal(validShootDate(value),false,String(value));
