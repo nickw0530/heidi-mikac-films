@@ -48,17 +48,18 @@ async function fixture(){
  await store.setJSON('members/'+noEmail,{id:noEmail,name:'Nora Pending',productions:{[dark]:{role:'Extra'}}});
  return context;
 }
-async function call(action,{body,who='Nick',production=dark,params={},host='heidimikacfilms.com'}={}){
+const browser={'sec-fetch-mode':'navigate','sec-fetch-dest':'document'};
+async function call(action,{body,who='Nick',production=dark,params={},host='heidimikacfilms.com',extra={}}={}){
  const url=new URL('https://'+host+'/.netlify/functions/portal');url.search=new URLSearchParams({action,production,...params});
  const raw=body instanceof Blob;
- const response=await handle(new Request(url,{method:body===undefined?'GET':'POST',headers:{origin:url.origin,...(raw?{}:{'content-type':'application/json'}),...(who?{cookie:'__Host-hmf='+tokens[who]}:{})},body:body===undefined||raw?body:JSON.stringify(body)}));
+ const response=await handle(new Request(url,{method:body===undefined?'GET':'POST',headers:{...extra,origin:url.origin,...(raw?{}:{'content-type':'application/json'}),...(who?{cookie:'__Host-hmf='+tokens[who]}:{})},body:body===undefined||raw?body:JSON.stringify(body)}));
  const type=response.headers.get('content-type')||'';
  const data=type.includes('application/json')?await response.json():type.includes('text/html')?await response.text():Buffer.from(await response.arrayBuffer());
  return {status:response.status,response,data};
 }
 const post=(params,body=pdf('Call sheet'),options={})=>call('callSheet',{body,params,...options});
 const linkToken=args=>args[4].match(/https:\/\/heidimikacfilms\.com\/call-sheet\/([a-f0-9]{64})/)[1];
-const openLink=(token,options={})=>call('callSheet',{who:null,params:{t:token},...options});
+const openLink=(token,options={})=>call('callSheet',{who:null,params:{t:token},extra:browser,...options});
 
 test('posting a call sheet emails everyone on the production a private link, and nobody else',async()=>{
  const context=await fixture();
@@ -83,6 +84,9 @@ test('the link opens the PDF without signing in, counts as opened, and the admin
  const context=await fixture();
  await post({shootDate:'2027-01-09',audience:'all'},pdf('Day one'));
  const mine=context.mail.find(args=>args[1].id===actor);
+ const scanned=await openLink(linkToken(mine),{extra:{}});
+ assert.equal(scanned.status,200,'A mail link scanner still gets the file…');
+ assert.deepEqual((await call('home')).data.resources.find(r=>r.kind==='callsheet').opened,{},'…but it does not count as opened.');
  const opened=await openLink(linkToken(mine));
  assert.equal(opened.status,200);assert.equal(opened.response.headers.get('content-type'),'application/pdf');
  assert.ok(opened.response.headers.get('content-disposition').startsWith('inline; filename="Call sheet - Saturday, January 9.pdf"'));
@@ -182,10 +186,13 @@ test('a call sheet can cover a range of shoot days',async()=>{
  const sheet=await context.store.get('resources/'+event);
  assert.equal(sheet.title,'Call sheet · Friday, December 11 to Sunday, December 13');assert.equal(sheet.endDate,'2026-12-13');
  assert.equal((await context.store.get(callSheetLinkKey(linkToken(context.mail[0])))).expires,callSheetLinkExpiry('2026-12-11','2026-12-13'));
- // The same range is the next revision; a single day on the first date is its own call sheet.
+ // The same range is the next revision, and an overlapping single day for the same people replaces it too.
  assert.equal((await post({shootDate:'2026-12-11',endDate:'2026-12-13',audience:'all'})).data.revision,2);
- assert.equal((await post({shootDate:'2026-12-11',audience:'all'})).data.revision,1);
- const sheets=(await call('home',{who:'actor'})).data.resources;
+ const rangeSheets=(await call('home',{who:'actor'})).data.resources;
+ const single=await post({shootDate:'2026-12-12',audience:'all'});assert.equal(single.data.revision,3);
+ const afterSingle=(await call('home',{who:'actor'})).data.resources;
+ assert.deepEqual(currentCallSheets(afterSingle,'2026-12-11').upcoming.map(r=>r.id),[single.data.id]);
+ const sheets=rangeSheets;
  const card=memberCallSheetCard(sheets,{escape:String,url:(a,id)=>'?'+a+'='+id,today:'2026-12-13'});
  assert.ok(card.includes('NEXT SHOOT DAYS')&&card.includes('Friday, December 11 to Sunday, December 13'),'It stays the next call sheet through its last day.');
  assert.equal(currentCallSheets(sheets,'2026-12-14').upcoming.length,0);
@@ -215,6 +222,45 @@ test('editing the note saves it and emails the same people again',async()=>{
  assert.equal((await call('editCallSheetNote',{body:{id,text:'Old one'}})).status,409,'Only the newest revision can be edited.');
  const card=adminCallSheets((await call('home')).data,{escape:String,url:(a,i)=>'?'+a+'='+i,form:(a,f,b,i)=>'<form data-action="'+a+'" data-id="'+i+'">'+f+b+'</form>',today:'2026-12-11'});
  assert.ok(card.includes('data-action="editCallSheetNote" data-id="'+newer.data.id+'"'));
+});
+
+test('separate groups keep separate sheets, and links follow removals and newer revisions',async()=>{
+ const context=await fixture();
+ const cast=await post({shootDate:'2026-12-12',audience:'selected',recipient:actor},pdf('Cast'));
+ const crewSheet=await post({shootDate:'2026-12-12',audience:'selected',recipient:crew},pdf('Crew'));
+ assert.equal(crewSheet.data.revision,1,'A crew-only sheet does not replace the cast-only one.');
+ assert.equal((await context.store.get('resources/'+cast.data.id)).supersededBy,undefined);
+ const castLink=linkToken(context.mail.find(args=>args[1].id===actor));
+ // Revision 2 for everyone replaces both, since it covers both groups.
+ const everyone=await post({shootDate:'2026-12-12',audience:'all'},pdf('Everyone'));
+ assert.equal(everyone.data.revision,2);
+ assert.ok((await openLink(castLink)).data.toString().includes('Everyone'));
+ // Revision 3 leaves the actor out: their old link says so instead of showing an outdated sheet.
+ const crewOnly=await post({shootDate:'2026-12-12',audience:'selected',recipient:crew},pdf('Crew only'));
+ assert.equal((await context.store.get('resources/'+everyone.data.id)).supersededBy,undefined,'A narrower group does not replace a sheet for everyone.');
+ // Removing revision 2 (for everyone) puts the sheets it replaced back, and its own links follow them.
+ const everyoneLink=linkToken(context.mail.find(args=>args[1].id===actor&&args[2]===everyone.data.id));
+ assert.equal((await call('removeResource',{body:{},params:{id:everyone.data.id}})).status,200);
+ const back=await openLink(everyoneLink);
+ assert.equal(back.status,200);assert.ok(back.data.toString().includes('Cast'),'The actor is sent to the revision before it.');
+ // Revision numbers never repeat.
+ assert.equal((await post({shootDate:'2026-12-12',audience:'all'},pdf('Again'))).data.revision,3);
+ assert.ok(crewOnly.data.id);
+});
+
+test('an actor left off the newest revision is told, not shown the old one',async()=>{
+ const context=await fixture();
+ await post({shootDate:'2026-12-14',audience:'all'},pdf('Both'));
+ const link=linkToken(context.mail.find(args=>args[1].id===actor));
+ const sheets=(await call('home')).data.resources;
+ // An admin narrows the newest revision by hand: the email link must not fall back to the old file.
+ const original=sheets.find(r=>r.kind==='callsheet');
+ const narrowed={...original,id:'00000000-0000-4000-8000-000000000099',audience:[crew],revision:2};
+ await context.store.setJSON('resources/'+narrowed.id,narrowed);
+ await context.store.set('files/'+narrowed.id,Buffer.from('%PDF-1.7\nNarrow\n%%EOF'));
+ await context.store.setJSON('resources/'+original.id,{...(await context.store.get('resources/'+original.id)),supersededBy:narrowed.id});
+ const result=await openLink(link);
+ assert.equal(result.status,410);assert.ok(result.data.includes('was updated'));
 });
 
 test('shoot dates are real calendar days',()=>{

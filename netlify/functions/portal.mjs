@@ -1,7 +1,7 @@
 import {AGREEMENT_CYCLE,currentAgreementKey} from '../lib/agreement-cycle.mjs';
 import {manualAgreementKey,resourceTrackingKey,normalizePaperworkReason,manualPaperworkStatus,readAgreementTracking} from '../lib/paperwork.mjs';
 import {COUNTERSIGN_EMAIL} from '../lib/signing.mjs';
-import {isCallSheet,validShootDate,validShootRange,callSheetTitle,createCallSheetLink,callSheetEmail,callSheetNoteEmail,callSheetLinkKey,recordCallSheetOpen,callSheetOpens,clearCallSheetOpens,callSheetNotice} from '../lib/call-sheets.mjs';
+import {isCallSheet,validShootDate,validShootRange,callSheetTitle,createCallSheetLink,callSheetEmail,callSheetNoteEmail,callSheetLinkKey,recordCallSheetOpen,callSheetOpens,clearCallSheetOpens,callSheetNotice,callSheetMovedKey} from '../lib/call-sheets.mjs';
 import {isPractice,practiceName} from '../lib/practice.mjs';
 import {adminActions} from '../lib/admin-actions.mjs';
 import {adminProfileCandidates,adminProfileOwner,adminProfilesKey,loadAdminProfiles} from '../lib/admin-profiles.mjs';
@@ -24,6 +24,7 @@ import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 
 import {promisify} from 'node:util';
 import {enqueue, mailReady, portalUrl} from '../lib/mail.mjs';
+import {recentMailLog} from '../lib/mail.mjs';
 import {homepagePromoKey, initialHomepagePromo, promoPresentation, promoSettings, validatePromo, savePromoVideoPart, verifyPromoVideo, removePromoVideo, promoVideoResponse} from '../lib/homepage-promo.mjs';
 const derive=promisify(scrypt);
 async function credential(password){
@@ -102,7 +103,8 @@ const sharedBase=m=>darkCatalog.find(x=>x.id===m.filmProfile)||Object.keys(assig
 
 const uuid = /^[a-f0-9-]{36}$/;
 const MEMBER_STATUS_MAX_AGE=30000;
-const LOGIN_ATTEMPTS=20,LOGIN_ATTEMPTS_PER_ACCOUNT=200;
+const LOGIN_ATTEMPTS=20,LOGIN_ATTEMPTS_PER_ACCOUNT=200,LOGIN_ATTEMPTS_PER_VISITOR=60,RECOVERY_REQUESTS_PER_VISITOR=10;
+const UNKNOWN_ACCOUNT_SALT='unknown-account-timing-salt';
 const invitationLifetime=7*86400000;
 function requireThat(ok, message, status=400) {
   if (!ok) throw Object.assign(new Error(message), {status});
@@ -292,17 +294,31 @@ export default async function handle(req, context) {
     const member=await get('members/'+link.member);
     if(!active(member)||!assignments(member)[productionId])return notice('This call sheet isn’t available','Your access to this production has changed. Contact production if you think this is a mistake.',403);
     const sharedWith=r=>!r.audience||r.audience.includes(member.id);
-    let sheet=await get('resources/'+link.resource);
-    // An older revision's link opens the newest revision this person can see.
-    for(let hop=0;sheet?.supersededBy&&hop<50;hop++){
-      const next=await get('resources/'+sheet.supersededBy);
-      if(!next||!isCallSheet(next)||!sharedWith(next))break;
-      sheet=next;
+    // A link always opens the newest revision. A removed revision hands on to the one that took its place.
+    let sheet=null,sheetId=link.resource;
+    for(let hop=0;sheetId&&hop<50;hop++){
+      const found=await get('resources/'+sheetId);
+      if(!found){
+        // Removed: go on to the revision that replaced it, or the one it replaced that this person can see.
+        const moved=(await rawStore.get(callSheetMovedKey(productionId,sheetId),{type:'json'}))?.to;
+        const choices=Array.isArray(moved)?moved:moved?[moved]:[];
+        sheetId=null;
+        for(const id of choices){const next=await get('resources/'+id);if(next&&sharedWith(next)||!next&&choices.length===1){sheetId=id;break;}}
+        continue;
+      }
+      if(!isCallSheet(found))break;
+      if(!sharedWith(found)){
+        if(sheet)return notice('This call sheet was updated','The newest version wasn’t sent to you. Check your Film Portal or contact production.',410);
+        break;
+      }
+      sheet=found;sheetId=found.supersededBy;
     }
     if(!isCallSheet(sheet)||!sharedWith(sheet))return notice('This call sheet was removed','Production took this call sheet down. Check your Film Portal for the current one.',404);
     const pdf=await store.get('files/'+sheet.id,{type:'arrayBuffer'});
     if(!pdf)return notice('This call sheet was removed','Production took this call sheet down. Check your Film Portal for the current one.',404);
-    try{await recordCallSheetOpen(rawStore,productionId,sheet.id,member.id);}catch{}
+    // Mail link scanners fetch links without a browser's navigation headers, so they don't count as opens.
+    const personOpened=req.method==='GET'&&req.headers.get('sec-fetch-mode')==='navigate'&&req.headers.get('sec-fetch-dest')==='document';
+    if(personOpened){try{await recordCallSheetOpen(rawStore,productionId,sheet.id,member.id);}catch{}}
     return new Response(pdf,{headers:{...headers,'Content-Type':'application/pdf','Content-Disposition':attachment(sheet.title).replace(/^attachment/,'inline'),'X-Robots-Tag':'noindex','Referrer-Policy':'no-referrer'}});
   }
   const raw=req.headers.get('cookie')?.match(/(?:^|; )__Host-hmf=([a-f0-9]{64})(?:;|$)/)?.[1];
@@ -377,11 +393,25 @@ export default async function handle(req, context) {
     recovery?'Hi '+updated.name+',\n\nYour Film Portal account has no password yet. Choose one here to open it:\n'+portalUrl+'#invite='+ticket+'\n\nThis link replaces any earlier invitation and expires in seven days. If you did not ask for it, ignore this message.'
       :'Hi '+updated.name+',\n\nCreate your Film Portal account, choose your productions, and add your biography, headshot and credits here:\n'+portalUrl+'#invite='+ticket+'\n\nThis invitation expires in seven days. If you receive another invitation, use the newest link.',
     expires,{invitationDigest:digest});
+  // Counts requests from one visitor address in a time window; false once the ceiling is reached.
+  // undo hands back a request that turned out fine, such as a correct password.
+  const visitorKey=(prefix,windowMs)=>prefix+hash(clientAddress)+'/'+Math.floor(Date.now()/windowMs);
+  async function visitorCount(key,delta,ceiling,windowMs){
+    for(let attempt=0;attempt<5;attempt++){
+      const record=await rawStore.getWithMetadata(key,{type:'json'}),used=record?.data?.count||0;
+      if(delta>0&&used>=ceiling)return false;
+      if((await rawStore.setJSON(key,{count:Math.max(0,used+delta),expires:(Math.floor(Date.now()/windowMs)+1)*windowMs},record?{onlyIfMatch:record.etag}:{onlyIfNew:true})).modified)return true;
+    }
+    return true;
+  }
+  const withinVisitorLimit=(prefix,ceiling,windowMs)=>visitorCount(visitorKey(prefix,windowMs),1,ceiling,windowMs);
   const recoveryAddress=id=>process.env['HMF_'+id.toUpperCase()+'_RECOVERY_EMAIL']||(id==='Nick'?'nick@heidimikacfilms.com':'heidi@heidimikacfilms.com');
   if(action==='requestReset'&&post){
     requireThat(production&&mailReady(),'Password recovery email is unavailable. Contact production.',503);
     const who=string(body.username).toLowerCase(),bucket='recovery-limit/'+hash(who)+'/'+Math.floor(Date.now()/900000);
-    const allowed=await store.setJSON(bucket,true,{onlyIfNew:true});
+    // One visitor may ask for at most ten different accounts every 15 minutes. The reply never changes.
+    const visitorAllowed=await withinVisitorLimit('recovery-ip/',RECOVERY_REQUESTS_PER_VISITOR,900000);
+    const allowed=visitorAllowed?await store.setJSON(bucket,true,{onlyIfNew:true}):{modified:false};
     if(allowed.modified){
       const adm=adminKeys.find(([id])=>id.toLowerCase()===who||recoveryAddress(id).toLowerCase()===who);
       const m=adm?{id:adm[0],email:recoveryAddress(adm[0])}:(await list('members/')).find(m=>active(m)&&m.email===who);
@@ -403,6 +433,9 @@ export default async function handle(req, context) {
             // address, must not jump ahead of the corrected invitation by asking for a reset.
             const prior=member.ticket?await get('tickets/'+member.ticket):null;
             const issuedAt=member.inviteIssuedAt??prior?.issuedAt??(prior?.expires?prior.expires-invitationLifetime:0);
+            // A setup link issued in the last day still works, so a reset request leaves it alone
+            // rather than letting anyone who knows the address keep replacing it.
+            requireThat(Date.now()-issuedAt>=86400000,'Invitation issued recently.',409);
             await requireLatestCatalogInvite(member,{issuedAt,expires:issuedAt+invitationLifetime});
             await queueInvitation(await issueInvitation(current,who,'This profile changed.'),true);
           }
@@ -450,11 +483,17 @@ export default async function handle(req, context) {
   if(action==='passwordLogin'&&post){
     const who=string(body.username).toLowerCase();
     requireThat(typeof body.password==='string'&&body.password.length<=128,'Invalid login.',401);
+    const loginVisitor=visitorKey('login-ip/',600000);
+    requireThat(await visitorCount(loginVisitor,1,LOGIN_ATTEMPTS_PER_VISITOR,600000),'Too many attempts. Try again in ten minutes.',429);
     const admin=adminKeys.find(([id])=>id.toLowerCase()===who||recoveryAddress(id).toLowerCase()===who);
     const members=admin?[]:await list('members/');
     const id=admin?.[0]||members.find(m=>active(m)&&m.email===who)?.id;
     const pass=id&&await get('passwords/'+id);
-    requireThat(pass&&(admin?pass.adminDigest===admin[1]:!await isAdminProfile(id)),'Invalid login.',401);
+    if(!(pass&&(admin?pass.adminDigest===admin[1]:!await isAdminProfile(id)))){
+      // An unknown name takes as long as a wrong password, so timing doesn't show who has an account.
+      await derive(body.password,UNKNOWN_ACCOUNT_SALT,64);
+      requireThat(false,'Invalid login.',401);
+    }
     // Failed guesses are counted per account and visitor address, so someone
     // hammering a known sign-in name locks out only themselves. A much higher
     // ceiling per account still slows guessing spread across many addresses.
@@ -473,7 +512,7 @@ export default async function handle(req, context) {
     const attempt=await derive(body.password,pass.salt,64);
     requireThat(timingSafeEqual(attempt,Buffer.from(pass.digest,'hex')),'Invalid login.',401);
     // A correct password is not a failed guess.
-    await Promise.all([store.delete(mine),bump(everyone,-1)]);
+    await Promise.all([store.delete(mine),bump(everyone,-1),visitorCount(loginVisitor,-1,0,600000)]);
     return signedIn(id,admin?.[1]);
   }
   if(action==='login'&&post){
@@ -628,7 +667,7 @@ export default async function handle(req, context) {
     // Availability is private to the current production and deliberately has a
     // smaller response than member administration. No email, profile draft,
     // invitation, document or authentication fields belong in this projection.
-    const roster=(await globalRecords('members/')).filter(m=>active(m)&&uuid.test(m.id)&&assignments(m)[productionId]&&(admin||!!m.email)&&(admin||m.id===self||!isPractice(m))).sort((a,b)=>a.name.localeCompare(b.name));
+    const roster=(await globalRecords('members/')).filter(m=>active(m)&&uuid.test(m.id)&&assignments(m)[productionId]&&(admin||m.id===self||!!m.email)&&(admin||m.id===self||!isPractice(m))).sort((a,b)=>a.name.localeCompare(b.name));
     const key=id=>'availability/'+productionId+'/'+id;
     const schedule=record=>record?{
       ...normalizeAvailability(record),
@@ -974,7 +1013,7 @@ export default async function handle(req, context) {
       const member=allAccounts.find(m=>m.id===(p.memberId||p.id)),activated=!!member?.email&&!!await get('passwords/'+member.id);
       return {id:p.id,name:member?.name||p.name,profileId:member?.id||p.id,productions:member?Object.keys(assignments(member)):p.productions||[],created:p.created,updated:p.updated,...(member?.email?{memberId:member.id,archived:false}:{}),activated,status:member?.email?(member.revoked?'Access revoked':activated?'Account created':'Invitation pending'):'Email needed'};
     })):[];
-    return json({pendingPeople,adminProfileId,adminProfileCandidates:profileCandidates,unassignedProfiles:admin?rows.filter(row=>!Object.keys(assignments(row)).length).map(({ticket,...row})=>({...row,practice:isPractice(row)})):[],agreementCycle:AGREEMENT_CYCLE,unassigned:admin?await Promise.all(accounts.filter(m=>!Object.keys(assignments(m)).length).map(async m=>({id:m.id,name:m.name,needsEmail:!ownerOf(m)&&!m.email,adminProfile:ownerOf(m),pendingPersonId:m.pendingPersonId,activated:!!ownerOf(m)||!!m.email&&!!await get('passwords/'+m.id)}))):[],productionReviews,productionChoices:productions,waiting,productionId,productions:admin?productions:productions.filter(p=>memberProductions[p.id]),revokedAccounts:admin?allAccounts.filter(m=>m.revoked&&!m.deleted).map(m=>({id:m.id,name:m.name,keepPublic:m.keepPublic,productions:assignments(m),publication:m.publication||{}})):[],accounts:admin?accounts.map(m=>({id:m.id,name:m.name,needsEmail:!ownerOf(m)&&!m.email,adminProfile:ownerOf(m),pendingPersonId:m.pendingPersonId,productions:assignments(m)})):[],agreementReady:!!await store.getMetadata('contract/master'),agreementSupported:true,welcome:await get('settings/welcome'),welcomePlayed:!!await get('welcome-played/'+self),catalog:adminCatalog,admin,self,film,passwordSet:!!await get('passwords/'+self),mailReady:production&&mailReady(),mailTracking,mailLog:admin?(await list('mail-log/')).filter(Boolean).sort((a,b)=>b.updated-a.updated).slice(0,30).map(row=>mailTracking&&/^Delivery status unavailable/.test(row.error||'')?{...row,error:null}:row):[],mailQueue:admin?(await list('outbox/')).filter(Boolean).map(({to,subject,attempts,nextAttempt,lastError})=>({to,subject,attempts,nextAttempt,lastError})):[],members:rows.filter(row=>!admin||assignments(row)[productionId]).map(({ticket,...row})=>({...row,practice:isPractice(row)})),resources:await Promise.all((await list('resources/')).filter(canReadResource).map(async r=>admin?(isCallSheet(r)?{...r,opened:await callSheetOpens(rawStore,productionId,r.id)}:r):({...r,audience:undefined,recipients:undefined}))).then(rows=>rows.sort((a,b)=>b.created-a.created)),test:!(production&&process.env.HMF_SIGNWELL_LIVE==='yes')});
+    return json({pendingPeople,adminProfileId,adminProfileCandidates:profileCandidates,unassignedProfiles:admin?rows.filter(row=>!Object.keys(assignments(row)).length).map(({ticket,...row})=>({...row,practice:isPractice(row)})):[],agreementCycle:AGREEMENT_CYCLE,unassigned:admin?await Promise.all(accounts.filter(m=>!Object.keys(assignments(m)).length).map(async m=>({id:m.id,name:m.name,needsEmail:!ownerOf(m)&&!m.email,adminProfile:ownerOf(m),pendingPersonId:m.pendingPersonId,activated:!!ownerOf(m)||!!m.email&&!!await get('passwords/'+m.id)}))):[],productionReviews,productionChoices:productions,waiting,productionId,productions:admin?productions:productions.filter(p=>memberProductions[p.id]),revokedAccounts:admin?allAccounts.filter(m=>m.revoked&&!m.deleted).map(m=>({id:m.id,name:m.name,keepPublic:m.keepPublic,productions:assignments(m),publication:m.publication||{}})):[],accounts:admin?accounts.map(m=>({id:m.id,name:m.name,needsEmail:!ownerOf(m)&&!m.email,adminProfile:ownerOf(m),pendingPersonId:m.pendingPersonId,productions:assignments(m)})):[],agreementReady:!!await store.getMetadata('contract/master'),agreementSupported:true,welcome:await get('settings/welcome'),welcomePlayed:!!await get('welcome-played/'+self),catalog:adminCatalog,admin,self,film,passwordSet:!!await get('passwords/'+self),mailReady:production&&mailReady(),mailTracking,mailLog:admin?(await recentMailLog(store)).map(row=>mailTracking&&/^Delivery status unavailable/.test(row.error||'')?{...row,error:null}:row):[],mailQueue:admin?(await list('outbox/')).filter(Boolean).map(({to,subject,attempts,nextAttempt,lastError})=>({to,subject,attempts,nextAttempt,lastError})):[],members:rows.filter(row=>!admin||assignments(row)[productionId]).map(({ticket,...row})=>({...row,practice:isPractice(row)})),resources:await Promise.all((await list('resources/')).filter(canReadResource).map(async r=>admin?(isCallSheet(r)?{...r,opened:await callSheetOpens(rawStore,productionId,r.id)}:r):({...r,audience:undefined,recipients:undefined}))).then(rows=>rows.sort((a,b)=>b.created-a.created)),test:!(production&&process.env.HMF_SIGNWELL_LIVE==='yes')});
   }
   if((action==='invite'||action==='resend')&&post){
     onlyAdmin();requireThat(production&&mailReady(),'Invitation email is awaiting sender setup. No invitation was sent.',503);
@@ -1461,9 +1500,13 @@ export default async function handle(req, context) {
     await invalidate();
     const direct=['profiles/'+uid,'photos/'+uid,'passwords/'+uid,'welcome-played/'+uid];
     for(const key of direct)await rawStore.delete(key);
-    for(const prefix of ['profile-images/'+uid+'/',...productions.map(p=>'profile-activity/'+p.id+'/'+uid)]){
+    for(const p of productions)await rawStore.delete('availability/'+p.id+'/'+uid);
+    for(const prefix of ['profile-images/'+uid+'/','web-photos/'+uid+'/','tasks/'+uid+'/',...productions.flatMap(p=>['profile-activity/'+p.id+'/'+uid,'productions/'+p.id+'/tasks/'+uid+'/','document-tracking/'+p.id+'/'+uid+'/'])]){
       for await(const page of rawStore.list({prefix,paginate:true}))for(const {key} of page.blobs)await rawStore.delete(key);
     }
+    // Call sheet links and opens name the person inside the record or at the end of the key.
+    for await(const page of rawStore.list({prefix:'call-sheet-links/',paginate:true}))for(const {key} of page.blobs){if((await rawStore.get(key,{type:'json'}))?.member===uid)await rawStore.delete(key);}
+    for await(const page of rawStore.list({prefix:'call-sheet-opens/',paginate:true}))for(const {key} of page.blobs){if(key.endsWith('/'+uid))await rawStore.delete(key);}
     for(const prefix of ['sessions/','tickets/','resets/','outbox/','portal-pending/','active-email/']){
       for await(const page of rawStore.list({prefix,paginate:true}))for(const {key} of page.blobs){
         const value=await rawStore.get(key,{type:'json'});
@@ -1584,9 +1627,15 @@ export default async function handle(req, context) {
     const note=url.searchParams.get('text')?.trim()||'';
     requireThat(note.length<=1000,'Keep the message with a call sheet within 1,000 characters.');
     const group=await recipients(url.searchParams.get('audience'),url.searchParams.getAll('recipient'));
-    // Each upload for the same day or range is the next revision and takes the earlier one's place.
-    const sameDay=(await list('resources/')).filter(r=>isCallSheet(r)&&r.shootDate===shootDate&&(r.endDate||'')===endDate);
-    const revision=sameDay.reduce((highest,r)=>Math.max(highest,r.revision||1),0)+1;
+    // A new upload replaces any current call sheet whose dates overlap and whose people it also covers,
+    // so a cast-only and a crew-only sheet for the same day stay side by side.
+    const lastDay=endDate||shootDate,covers=old=>!group.audience||(!!old.audience&&old.audience.every(id=>group.audience.includes(id)));
+    const sheets=(await list('resources/')).filter(isCallSheet);
+    const sameDay=sheets.filter(r=>!r.supersededBy&&r.shootDate<=lastDay&&(r.endDate||r.shootDate)>=shootDate&&covers(r));
+    const counterKey='call-sheet-revisions/'+productionId+'/'+hash(shootDate+'|'+endDate+'|'+(group.audience?[...group.audience].sort().join(','):'all'));
+    // Revision numbers only go up, even after a revision is removed.
+    const revision=Math.max((await rawStore.get(counterKey,{type:'json'}))?.revision||0,...sameDay.map(r=>r.revision||1),0)+1;
+    await rawStore.setJSON(counterKey,{revision});
     const id=randomUUID(),notified=group.recipients.filter(m=>m.email);
     const sheet={id,title:callSheetTitle(shootDate,revision,endDate),...(note?{text:note}:{}),audience:group.audience,type:'PDF',kind:'callsheet',shootDate,...(endDate?{endDate}:{}),revision,recipients:notified.map(m=>m.id),created:Date.now()};
     await store.set('files/'+id,bytes);await set('resources/'+id,sheet);
@@ -1643,10 +1692,14 @@ export default async function handle(req, context) {
     if(resource.type==='PDF')await store.delete('files/'+uid);
     if(isCallSheet(resource)){
       // Taking down a revision puts the one it replaced back in front.
-      for(const earlier of (await list('resources/')).filter(r=>isCallSheet(r)&&r.supersededBy===uid)){
-        const {supersededBy,...restored}=earlier;
-        await set('resources/'+earlier.id,resource.supersededBy?{...restored,supersededBy:resource.supersededBy}:restored);
+      const earlier=(await list('resources/')).filter(r=>isCallSheet(r)&&r.supersededBy===uid).sort((a,b)=>(b.revision||1)-(a.revision||1));
+      for(const sheet of earlier){
+        const {supersededBy,...restored}=sheet;
+        await set('resources/'+sheet.id,resource.supersededBy?{...restored,supersededBy:resource.supersededBy}:restored);
       }
+      // Links in this revision's emails now open the revision that took its place, or the one it replaced.
+      const to=resource.supersededBy?[resource.supersededBy]:earlier.map(sheet=>sheet.id);
+      if(to.length)await rawStore.setJSON(callSheetMovedKey(productionId,uid),{to,at:Date.now()});
       await clearCallSheetOpens(rawStore,productionId,uid);
     }
     const accounts=(await list('members/')).filter(Boolean);

@@ -74,8 +74,12 @@ async function upcoming(token){
  return rows.map(event=>display(event,true));
 }
 async function access(store,record){
+ // Microsoft access tokens last about an hour, so the five-minute checks reuse one instead of
+ // signing in again every run.
+ if(record.data.accessToken&&record.data.accessExpires>Date.now()+120000)return record.data.accessToken;
  const token=await exchange({grant_type:'refresh_token',refresh_token:record.data.refresh});
- const updated={...record.data,refresh:token.refresh_token||record.data.refresh};
+ const lifetime=Number(token.expires_in)>0?Number(token.expires_in)*1000:0;
+ const updated={...record.data,refresh:token.refresh_token||record.data.refresh,...(lifetime&&token.access_token?{accessToken:token.access_token,accessExpires:Date.now()+lifetime}:{accessToken:null,accessExpires:0})};
  await store.setJSON(binding,updated,{onlyIfMatch:record.etag});
  return token.access_token;
 }

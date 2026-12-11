@@ -21,6 +21,9 @@ export function documentStatus(d){
  return hasSigned(actor)?'Waiting on Heidi':'Waiting on actor';
 }
 export const SIGNING_REFRESH_INTERVAL=300000;
+// The scheduled sweep asks SignWell about each open document at most every half hour.
+// A member or admin opening the agreement still refreshes it on the spot.
+export const SCHEDULED_SIGNING_REFRESH=1800000;
 // SignWell's own words for a request that has ended without being completed.
 export const ENDED_STATUSES=new Set(['declined','expired','canceled','cancelled']);
 // A refresh that fails is usually a brief outage. It only needs an admin's attention if it lasts.
@@ -30,7 +33,7 @@ export const transientSyncError=(agreement,now=Date.now())=>!!agreement?.syncErr
 // maxAge is how long a stored status is trusted before asking SignWell again.
 export async function refreshAgreement(store,key,force=false,timeoutMs=15000,maxAge=SIGNING_REFRESH_INTERVAL){
  const record=await store.getWithMetadata(key,{type:'json'}),a=record?.data;
- if(!a?.id||a.cleared||a.status==='Complete'||a.sendLeaseUntil>Date.now()||(!force&&Date.now()-(a.checkedAt||0)<maxAge))return a;
+ if(!a?.id||a.cleared||a.status==='Complete'||(!force&&ENDED_STATUSES.has(a.providerStatus))||a.sendLeaseUntil>Date.now()||(!force&&Date.now()-(a.checkedAt||0)<maxAge))return a;
  let next;
  try{
   const d=await signwell('documents/'+encodeURIComponent(a.id)+'/',undefined,timeoutMs);

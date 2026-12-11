@@ -8,6 +8,7 @@ const digest=value=>createHash('sha256').update(value).digest('hex');
 export const callSheetLinkKey=token=>'call-sheet-links/'+digest(token);
 export const callSheetOpenPrefix=(production,id)=>'call-sheet-opens/'+production+'/'+id+'/';
 export const isCallSheet=resource=>resource?.kind==='callsheet';
+export const callSheetMovedKey=(production,id)=>'call-sheet-moved/'+production+'/'+id;
 
 export function validShootDate(value){
  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;

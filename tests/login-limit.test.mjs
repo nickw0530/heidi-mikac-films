@@ -65,3 +65,10 @@ test('a per-account ceiling still slows guessing spread across many addresses',a
  for(let n=0;n<200;n++)assert.equal(await login('Heidi','wrong','10.0.'+Math.floor(n/15)+'.'+(n%15)),401);
  assert.equal(await login('Heidi','wrong','10.9.9.9'),429);
 });
+
+test('one visitor guessing across many names is slowed, and unknown names are counted too',async()=>{
+ fixture();
+ for(let n=0;n<60;n++)assert.equal(await login('nobody'+n+'@example.invalid','wrong','203.0.113.9'),401);
+ assert.equal(await login('actor@example.invalid','wrong','203.0.113.9'),429);
+ assert.equal(await login('nobody@example.invalid','wrong','203.0.113.10'),401,'Other visitors are unaffected.');
+});
