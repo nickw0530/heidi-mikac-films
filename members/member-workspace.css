@@ -49,3 +49,27 @@ form output.profile-save-error { color: #ffc4cb; }
  .member-workspace .availability-month-grid { gap: 3px; }
  .member-workspace .availability-date { min-height: 56px; }
 }
+
+/* Call sheets: the member home card and the admin Call sheets tab. */
+.call-sheets-member{border-left-color:#ce8189;background:linear-gradient(120deg,#302023,#191718 80%)}
+.call-sheet-next{padding:4px 0 8px}
+.call-sheet-next small,.call-sheet-card small{letter-spacing:.16em;color:#edc3c5;font-size:12px}
+.call-sheet-next h3{font-size:clamp(26px,5vw,34px);margin:6px 0 4px;color:#fff3e2}
+.call-sheet-next p{margin:0 0 10px;color:#e0cbd4}
+.call-sheet-note{white-space:pre-wrap;padding:10px 14px;border-left:3px solid #f4d39e;background:#241f23;border-radius:4px;color:#f3ede4!important}
+.call-sheet-open{display:inline-block;margin-top:6px;padding:12px 22px;background:#803d48;border:1px solid #efaab2;border-radius:6px;color:#fff;font-weight:650;text-decoration:none}
+.call-sheet-open:hover{background:#934654}
+.call-sheet-list{list-style:none;padding:0;margin:8px 0 0}
+.call-sheet-list li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:10px 0;border-top:1px solid #57474b}
+.call-sheet-list li span{color:#cdbcc2;font-size:14px}
+.call-sheet-list form{margin:0}
+.call-sheet-heading{margin:28px 0 8px;font-size:22px;color:#ffded9}
+.call-sheet-card{margin:14px 0;padding:20px 22px;border:1px solid #88626e;border-top:4px solid #ce8189;border-radius:10px;background:#201c21}
+.call-sheet-card h4{font:28px/1.2 Georgia,serif;margin:6px 0;color:#fff3e2}
+.call-sheet-card>p{margin:6px 0;color:#e0cbd4}
+.call-sheet-stats{display:flex;gap:12px;margin:14px 0}
+.call-sheet-stats span{padding:8px 14px;border:1px solid #66545d;border-radius:8px;background:#282127;font-size:14px}
+.call-sheet-stats b{font:24px Georgia,serif;color:#f4d39e;margin-right:6px}
+.call-sheet-card details{background:#171719;border-color:#61545c;margin:12px 0}
+.call-sheet-past{margin-top:24px}
+@media(max-width:600px){.call-sheet-card{padding:16px}.call-sheet-card h4{font-size:24px}.call-sheet-open{display:block;text-align:center}}

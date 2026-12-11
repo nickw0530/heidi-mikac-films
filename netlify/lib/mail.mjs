@@ -35,8 +35,8 @@ const escapeHtml=value=>String(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<'
 export function emailHtml(message){
  const paragraphs=String(message.text).split(/\n\n+/).map(paragraph=>{
   const escaped=escapeHtml(paragraph);
-  const linked=escaped.replace(/https:\/\/heidimikacfilms\.com\/members\/(?:\?(?:production=[a-z-]+|event=[\w-]{43}))?(?:#(?:invite|reset)=[a-f0-9]{64})?(?=\s|$)/g,link=>{
-   const label=link.includes('#invite=')?'Set up your account':link.includes('#reset=')?'Reset your password':link.includes('?event=')?'View event':['Nick','Heidi'].includes(message.id)?'Open your dashboard':'Open your Film Portal';
+  const linked=escaped.replace(/https:\/\/heidimikacfilms\.com\/(?:call-sheet\/[a-f0-9]{64}|members\/(?:\?(?:production=[a-z-]+|event=[\w-]{43}))?(?:#(?:invite|reset)=[a-f0-9]{64})?)(?=\s|$)/g,link=>{
+   const label=link.includes('/call-sheet/')?'Open call sheet':link.includes('#invite=')?'Set up your account':link.includes('#reset=')?'Reset your password':link.includes('?event=')?'View event':['Nick','Heidi'].includes(message.id)?'Open your dashboard':'Open your Film Portal';
    return '<a href="'+link+'" style="display:inline-block;background:#803d48;color:#ffffff;padding:12px 20px;border-radius:6px;text-decoration:none;font-weight:bold">'+label+'</a>';
   });
   return '<p style="margin:0 0 20px">'+linked.replace(/\n/g,'<br>')+'</p>';

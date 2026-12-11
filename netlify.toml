@@ -20,3 +20,10 @@
   for = "/members/*"
   [headers.values]
     Content-Security-Policy = "default-src 'self'; script-src 'self' https://static.signwell.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://heidimikacfilms.com https://writteninthedarkfilm.com https://whereinliescontinue.net https://i.ytimg.com; media-src 'self' https:; connect-src 'self' https://*.signwell.com; frame-src https://signwell.com https://*.signwell.com; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+
+# Private call sheet links from production email. The portal function checks each link.
+[[redirects]]
+  from = "/call-sheet/:token"
+  to = "/.netlify/functions/portal?action=callSheet&t=:token"
+  status = 200
+  force = true
