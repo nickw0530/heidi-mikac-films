@@ -1,6 +1,7 @@
 import {AGREEMENT_CYCLE,currentAgreementKey} from '../lib/agreement-cycle.mjs';
 import {manualAgreementKey,resourceTrackingKey,normalizePaperworkReason,manualPaperworkStatus,readAgreementTracking} from '../lib/paperwork.mjs';
 import {COUNTERSIGN_EMAIL} from '../lib/signing.mjs';
+import {isCallSheet,validShootDate,callSheetTitle,createCallSheetLink,callSheetEmail,callSheetLinkKey,recordCallSheetOpen,callSheetOpens,clearCallSheetOpens,callSheetNotice} from '../lib/call-sheets.mjs';
 import {isPractice,practiceName} from '../lib/practice.mjs';
 import {adminActions} from '../lib/admin-actions.mjs';
 import {adminProfileCandidates,adminProfileOwner,adminProfilesKey,loadAdminProfiles} from '../lib/admin-profiles.mjs';
@@ -161,7 +162,10 @@ export default async function handle(req, context) {
  try {
   // Netlify supplies the visitor address; a client cannot set either source.
   const clientAddress=context?.ip||req.headers.get('x-nf-client-connection-ip')||'unknown';
-  const url=new URL(req.url), action=url.searchParams.get('action')||'home';
+  const url=new URL(req.url);
+  // A call sheet link reaches this function through the /call-sheet/ rewrite with its own path.
+  const sheetPath=url.pathname.match(/^\/call-sheet\/([^/]*)\/?$/);
+  const action=sheetPath?'callSheet':url.searchParams.get('action')||'home';
   const production=['heidimikacfilms.com','www.heidimikacfilms.com'].includes(url.hostname);
   let productionId=url.searchParams.get('production')||'written-in-the-dark';
   requireThat(Object.hasOwn(catalogs,productionId),'Unknown production.');
@@ -274,6 +278,32 @@ export default async function handle(req, context) {
     const version=url.searchParams.get('id');requireThat(/^[a-f0-9]{64}$/.test(version),'Invalid image.');
     const photo=await store.getWithMetadata('public-images/'+version,{type:'arrayBuffer'});
     requireThat(photo,'Image unavailable.',404);return new Response(photo.data,{headers:{...headers,'Content-Type':photo.metadata.mime}});
+  }
+  if(!post&&action==='callSheet'){
+    // The private link from a call sheet email. It opens without signing in, but only for the
+    // person it was sent to, while they are still on the production and the link is current.
+    const linkToken=(sheetPath?sheetPath[1]:url.searchParams.get('t'))||'';
+    const portalHome=production?portalUrl:url.origin+'/members/';
+    const notice=(heading,text,status)=>callSheetNotice(heading,text,status,portalHome);
+    const link=/^[a-f0-9]{64}$/.test(linkToken)?await rawStore.get(callSheetLinkKey(linkToken),{type:'json'}):null;
+    if(!link||!Object.hasOwn(catalogs,link.production))return notice('This call sheet link isn’t valid','Check that the whole link was copied, or find the call sheet on your Film Portal.',404);
+    if(link.expires<Date.now())return notice('This call sheet link has expired','Links stop working a week after the shoot day. Earlier call sheets stay on your Film Portal.',410);
+    productionId=link.production;catalog=catalogs[productionId];film=productions.find(p=>p.id===productionId).name;
+    const member=await get('members/'+link.member);
+    if(!active(member)||!assignments(member)[productionId])return notice('This call sheet isn’t available','Your access to this production has changed. Contact production if you think this is a mistake.',403);
+    const sharedWith=r=>!r.audience||r.audience.includes(member.id);
+    let sheet=await get('resources/'+link.resource);
+    // An older revision's link opens the newest revision this person can see.
+    for(let hop=0;sheet?.supersededBy&&hop<50;hop++){
+      const next=await get('resources/'+sheet.supersededBy);
+      if(!next||!isCallSheet(next)||!sharedWith(next))break;
+      sheet=next;
+    }
+    if(!isCallSheet(sheet)||!sharedWith(sheet))return notice('This call sheet was removed','Production took this call sheet down. Check your Film Portal for the current one.',404);
+    const pdf=await store.get('files/'+sheet.id,{type:'arrayBuffer'});
+    if(!pdf)return notice('This call sheet was removed','Production took this call sheet down. Check your Film Portal for the current one.',404);
+    try{await recordCallSheetOpen(rawStore,productionId,sheet.id,member.id);}catch{}
+    return new Response(pdf,{headers:{...headers,'Content-Type':'application/pdf','Content-Disposition':attachment(sheet.title).replace(/^attachment/,'inline'),'X-Robots-Tag':'noindex','Referrer-Policy':'no-referrer'}});
   }
   const raw=req.headers.get('cookie')?.match(/(?:^|; )__Host-hmf=([a-f0-9]{64})(?:;|$)/)?.[1];
   const sessionKey=raw&&'sessions/'+hash(raw);
@@ -944,7 +974,7 @@ export default async function handle(req, context) {
       const member=allAccounts.find(m=>m.id===(p.memberId||p.id)),activated=!!member?.email&&!!await get('passwords/'+member.id);
       return {id:p.id,name:member?.name||p.name,profileId:member?.id||p.id,productions:member?Object.keys(assignments(member)):p.productions||[],created:p.created,updated:p.updated,...(member?.email?{memberId:member.id,archived:false}:{}),activated,status:member?.email?(member.revoked?'Access revoked':activated?'Account created':'Invitation pending'):'Email needed'};
     })):[];
-    return json({pendingPeople,adminProfileId,adminProfileCandidates:profileCandidates,unassignedProfiles:admin?rows.filter(row=>!Object.keys(assignments(row)).length).map(({ticket,...row})=>({...row,practice:isPractice(row)})):[],agreementCycle:AGREEMENT_CYCLE,unassigned:admin?await Promise.all(accounts.filter(m=>!Object.keys(assignments(m)).length).map(async m=>({id:m.id,name:m.name,needsEmail:!ownerOf(m)&&!m.email,adminProfile:ownerOf(m),pendingPersonId:m.pendingPersonId,activated:!!ownerOf(m)||!!m.email&&!!await get('passwords/'+m.id)}))):[],productionReviews,productionChoices:productions,waiting,productionId,productions:admin?productions:productions.filter(p=>memberProductions[p.id]),revokedAccounts:admin?allAccounts.filter(m=>m.revoked&&!m.deleted).map(m=>({id:m.id,name:m.name,keepPublic:m.keepPublic,productions:assignments(m),publication:m.publication||{}})):[],accounts:admin?accounts.map(m=>({id:m.id,name:m.name,needsEmail:!ownerOf(m)&&!m.email,adminProfile:ownerOf(m),pendingPersonId:m.pendingPersonId,productions:assignments(m)})):[],agreementReady:!!await store.getMetadata('contract/master'),agreementSupported:true,welcome:await get('settings/welcome'),welcomePlayed:!!await get('welcome-played/'+self),catalog:adminCatalog,admin,self,film,passwordSet:!!await get('passwords/'+self),mailReady:production&&mailReady(),mailTracking,mailLog:admin?(await list('mail-log/')).filter(Boolean).sort((a,b)=>b.updated-a.updated).slice(0,30).map(row=>mailTracking&&/^Delivery status unavailable/.test(row.error||'')?{...row,error:null}:row):[],mailQueue:admin?(await list('outbox/')).filter(Boolean).map(({to,subject,attempts,nextAttempt,lastError})=>({to,subject,attempts,nextAttempt,lastError})):[],members:rows.filter(row=>!admin||assignments(row)[productionId]).map(({ticket,...row})=>({...row,practice:isPractice(row)})),resources:(await list('resources/')).filter(canReadResource).map(r=>admin?r:({...r,audience:undefined})).sort((a,b)=>b.created-a.created),test:!(production&&process.env.HMF_SIGNWELL_LIVE==='yes')});
+    return json({pendingPeople,adminProfileId,adminProfileCandidates:profileCandidates,unassignedProfiles:admin?rows.filter(row=>!Object.keys(assignments(row)).length).map(({ticket,...row})=>({...row,practice:isPractice(row)})):[],agreementCycle:AGREEMENT_CYCLE,unassigned:admin?await Promise.all(accounts.filter(m=>!Object.keys(assignments(m)).length).map(async m=>({id:m.id,name:m.name,needsEmail:!ownerOf(m)&&!m.email,adminProfile:ownerOf(m),pendingPersonId:m.pendingPersonId,activated:!!ownerOf(m)||!!m.email&&!!await get('passwords/'+m.id)}))):[],productionReviews,productionChoices:productions,waiting,productionId,productions:admin?productions:productions.filter(p=>memberProductions[p.id]),revokedAccounts:admin?allAccounts.filter(m=>m.revoked&&!m.deleted).map(m=>({id:m.id,name:m.name,keepPublic:m.keepPublic,productions:assignments(m),publication:m.publication||{}})):[],accounts:admin?accounts.map(m=>({id:m.id,name:m.name,needsEmail:!ownerOf(m)&&!m.email,adminProfile:ownerOf(m),pendingPersonId:m.pendingPersonId,productions:assignments(m)})):[],agreementReady:!!await store.getMetadata('contract/master'),agreementSupported:true,welcome:await get('settings/welcome'),welcomePlayed:!!await get('welcome-played/'+self),catalog:adminCatalog,admin,self,film,passwordSet:!!await get('passwords/'+self),mailReady:production&&mailReady(),mailTracking,mailLog:admin?(await list('mail-log/')).filter(Boolean).sort((a,b)=>b.updated-a.updated).slice(0,30).map(row=>mailTracking&&/^Delivery status unavailable/.test(row.error||'')?{...row,error:null}:row):[],mailQueue:admin?(await list('outbox/')).filter(Boolean).map(({to,subject,attempts,nextAttempt,lastError})=>({to,subject,attempts,nextAttempt,lastError})):[],members:rows.filter(row=>!admin||assignments(row)[productionId]).map(({ticket,...row})=>({...row,practice:isPractice(row)})),resources:await Promise.all((await list('resources/')).filter(canReadResource).map(async r=>admin?(isCallSheet(r)?{...r,opened:await callSheetOpens(rawStore,productionId,r.id)}:r):({...r,audience:undefined,recipients:undefined}))).then(rows=>rows.sort((a,b)=>b.created-a.created)),test:!(production&&process.env.HMF_SIGNWELL_LIVE==='yes')});
   }
   if((action==='invite'||action==='resend')&&post){
     onlyAdmin();requireThat(production&&mailReady(),'Invitation email is awaiting sender setup. No invitation was sent.',503);
@@ -1542,6 +1572,34 @@ export default async function handle(req, context) {
     const imageVersion=await storeHeadshot(Buffer.from(await req.arrayBuffer()),url.searchParams.get('filename')||'');
     return json({ok:true,imageVersion,...await saveProfileFields({imageVersion})});
   }
+  if(action==='callSheet'&&post){
+    onlyAdmin();
+    const bytes=Buffer.from(await req.arrayBuffer());
+    requireThat(bytes.length>0&&bytes.length<=4*1024*1024,'Choose a file up to 4 MB.');
+    requireThat(bytes.subarray(0,5).toString()==='%PDF-','Choose a PDF.');
+    const shootDate=url.searchParams.get('shootDate')||'';
+    requireThat(validShootDate(shootDate),'Choose the shoot date.');
+    const note=url.searchParams.get('text')?.trim()||'';
+    requireThat(note.length<=1000,'Keep the message with a call sheet within 1,000 characters.');
+    const group=await recipients(url.searchParams.get('audience'),url.searchParams.getAll('recipient'));
+    // Each upload for the same day is the next revision and takes the earlier one's place.
+    const sameDay=(await list('resources/')).filter(r=>isCallSheet(r)&&r.shootDate===shootDate);
+    const revision=sameDay.reduce((highest,r)=>Math.max(highest,r.revision||1),0)+1;
+    const id=randomUUID(),notified=group.recipients.filter(m=>m.email);
+    const sheet={id,title:callSheetTitle(shootDate,revision),...(note?{text:note}:{}),audience:group.audience,type:'PDF',kind:'callsheet',shootDate,revision,recipients:notified.map(m=>m.id),created:Date.now()};
+    await store.set('files/'+id,bytes);await set('resources/'+id,sheet);
+    for(const prior of sameDay.filter(r=>!r.supersededBy))await set('resources/'+prior.id,{...prior,supersededBy:id});
+    // Live email goes out from the published site only. A preview returns its links for checking.
+    const origin=production?'https://heidimikacfilms.com':url.origin,previewLinks=[];
+    for(const m of notified){
+      const link=await createCallSheetLink(rawStore,{origin,production:productionId,resource:id,member:m.id,shootDate});
+      if(!production){previewLinks.push({member:m.id,link});continue;}
+      const {subject,text}=callSheetEmail({film,shootDate,revision,note,link});
+      // The board entry travels with the email so the mail worker re-checks the audience at send time.
+      await enqueue(store,m,id,subject,text,0,{resourceKey:scoped('resources/'+id),production:productionId});
+    }
+    return json({ok:true,id,revision,notified:notified.length,...(production?{}:{previewLinks})});
+  }
   if(['resource','master'].includes(action)&&post){
     onlyAdmin();
 
@@ -1558,6 +1616,14 @@ export default async function handle(req, context) {
     // The board entry goes first so nobody can open the file while the rest is cleared.
     await store.delete('resources/'+uid);
     if(resource.type==='PDF')await store.delete('files/'+uid);
+    if(isCallSheet(resource)){
+      // Taking down a revision puts the one it replaced back in front.
+      for(const earlier of (await list('resources/')).filter(r=>isCallSheet(r)&&r.supersededBy===uid)){
+        const {supersededBy,...restored}=earlier;
+        await set('resources/'+earlier.id,resource.supersededBy?{...restored,supersededBy:resource.supersededBy}:restored);
+      }
+      await clearCallSheetOpens(rawStore,productionId,uid);
+    }
     const accounts=(await list('members/')).filter(Boolean);
     await Promise.all(accounts.flatMap(m=>[
       // Unsent notices about it are withdrawn; delivered email cannot be recalled.
@@ -1571,7 +1637,9 @@ export default async function handle(req, context) {
     if(action==='photo')await target();else{resource=uuid.test(uid)?await get('resources/'+uid):null;requireThat(canReadResource(resource)&&resource.type==='PDF','File unavailable.',404);}
     const version=action==='photo'?(await get('members/'+uid))?.draftProfile?.imageVersion:null;
     const r=await store.getWithMetadata(version?'profile-images/'+uid+'/'+version:(action==='photo'?'photos/':'files/')+uid,{type:'arrayBuffer'});
-    requireThat(r,'File unavailable.',404);return new Response(r.data,{headers:{...headers,'Content-Type':r.metadata?.mime||'application/pdf','Content-Disposition':action==='photo'?'inline':attachment(resource.title)}});
+    requireThat(r,'File unavailable.',404);
+    if(isCallSheet(resource)&&!admin){try{await recordCallSheetOpen(rawStore,productionId,resource.id,self);}catch{}}
+    return new Response(r.data,{headers:{...headers,'Content-Type':r.metadata?.mime||'application/pdf','Content-Disposition':action==='photo'?'inline':isCallSheet(resource)?attachment(resource.title).replace(/^attachment/,'inline'):attachment(resource.title)}});
   }
   if(action==='agreement'&&post){
     onlyAdmin();const m=await target(),t={};

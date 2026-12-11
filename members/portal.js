@@ -6,8 +6,9 @@ import {mountReports} from './reports.js';
 import {mountBulkActions} from './bulk-actions.js';
 import {mountOnboarding} from './onboarding.js';
 import {headshotAccept,selectHeadshot,prepareHeadshot,clearHeadshotPreview} from './headshot-editor.js';
+import {isCallSheet,memberCallSheetCard,adminCallSheets} from './call-sheets.mjs';
 import {promoThumbnailChoices,promoEditorOptions,bindPromoOptions,refreshPromoThumbnail} from './homepage-promo.js';
-const officeTabs=[['overview','Overview'],['people','People'],['documents','Documents'],['messages','Messages & files'],['availability','Filming availability'],['calendar','Events'],['reports','Reports'],['website','Website'],['settings','Settings']];
+const officeTabs=[['overview','Overview'],['people','People'],['documents','Documents'],['callsheets','Call sheets'],['messages','Messages & files'],['availability','Filming availability'],['calendar','Events'],['reports','Reports'],['website','Website'],['settings','Settings']];
 const castPlacements=[['','Website default'],['lead','Lead Cast'],['supporting','Supporting Cast'],['additional','Additional Cast'],['crew','Creative Team & Crew']];
 const directoryFilters=[
  ['all','Everyone'],['setup','Account setup needed'],['catalog','Website profiles to link'],
@@ -941,7 +942,8 @@ async function load(initial){
  const audience='<fieldset><legend>Who should receive this?</legend><select name="audience" aria-label="Audience"><option value="all">Include all cast and crew</option><option value="selected">Select individuals</option></select><div data-recipients hidden>'+s.members.map(m=>'<label><input type="checkbox" style="width:auto;display:inline" name="recipient" value="'+escape(m.id)+'"> '+escape(m.name)+' · '+escape(m.role)+'</label>').join('')+'<small>Choose from the portal roster.</small></div></fieldset>';
  const setup=panel('Welcome video',form('welcomeSettings','<label>Direct video URL (MP4)<input type="url" name="video" value="'+escape(s.welcome?.video)+'"></label><label>Thumbnail URL (optional)<input type="url" name="poster" value="'+escape(s.welcome?.poster)+'"></label><label>English captions URL (.vtt)<input type="url" name="captions" value="'+escape(s.welcome?.captions)+'"></label>','Save welcome video'))+
  panel('Post a message',form('notice',audience+input('title','Subject')+'<label>Message<textarea required name="text"></textarea></label>','Post message'))+
- panel('Share a script or call sheet',form('resource',audience+input('title','Title and revision date')+'<label>Message to include (optional)<textarea name="text" maxlength="1000" rows="3"></textarea></label><p>Recipients get an email with this message and the PDF attached.</p>'+file('Production PDF · up to 4 MB','application/pdf'),'Post file'))+
+ '<details open><summary>Post a call sheet</summary>'+form('callSheet',audience+'<label>Shoot date<input required type="date" name="shootDate"></label><label>Note for cast and crew (optional)<textarea name="text" maxlength="1000" rows="3" placeholder="Parking, weather, what to bring"></textarea></label><p>Everyone you choose gets an email with an Open call sheet button. It opens the newest revision without signing in, until a week after the shoot day. Uploading again for the same date posts the next revision and replaces this one.</p>'+file('Call sheet PDF · up to 4 MB','application/pdf'),'Post call sheet and email')+'</details>'+
+ panel('Share a script or document',form('resource',audience+input('title','Title and revision date')+'<label>Message to include (optional)<textarea name="text" maxlength="1000" rows="3"></textarea></label><p>Recipients get an email with this message and the PDF attached.</p>'+file('Production PDF · up to 4 MB','application/pdf'),'Post file'))+
  (s.agreementSupported?panel('Agreement setup',form('master','<p>'+(s.agreementReady?'Approved master installed.':'Install the approved master before previewing or sending.')+'</p>'+file('Approved '+s.film+' contract master','application/pdf'),'Install agreement master')):'<p>Actor agreement sending for this production needs its own approved template.</p>');
  function tasks(m){return (m.tasks||[]).map(t=>'<div><strong>'+escape(t.title)+'</strong> '+(t.done?'Completed':form('finishTask','<input type="hidden" name="task" value="'+escape(t.id)+'">','Mark complete',m.id))+'</div>').join('');}
  function memberView(m){
@@ -958,7 +960,7 @@ async function load(initial){
    if(d.version)params.set('version',d.version);
    return download(url('memberDocument',m.id)+'&'+params,d.title);
   });
-  for(const file of s.resources.filter(r=>r.type==='PDF'))documents.push(download(url('resource',file.id),file.title+(trackingLabel(m.documentTracking?.[file.id])?' · '+trackingLabel(m.documentTracking[file.id]):'')));
+  for(const file of s.resources.filter(r=>r.type==='PDF'&&!isCallSheet(r)))documents.push(download(url('resource',file.id),file.title+(trackingLabel(m.documentTracking?.[file.id])?' · '+trackingLabel(m.documentTracking[file.id]):'')));
   let agreementControls='';
   if(m.productions[s.productionId]){
    if(m.paperworkTracking)agreementControls='<p>Agreement requirement · '+escape(trackingLabel(m.paperworkTracking.reason))+'</p>';
@@ -982,7 +984,7 @@ async function load(initial){
    (count?'<p>'+count+' open '+(count===1?'task':'tasks')+'</p>':'')+
    (!count&&!needsSignature?'<p>You’re caught up.</p>':'')+taskList+
    (completed.length?panel('Completed tasks ('+completed.length+')','<ul>'+completed.map(task=>'<li>'+escape(task.title)+'</li>').join('')+'</ul>'):'')+'</section>';
-  const home='<div data-member-view="home"><h2>Welcome, '+escape(m.name)+'</h2>'+attention+
+  const home='<div data-member-view="home"><h2>Welcome, '+escape(m.name)+'</h2>'+memberCallSheetCard(s.resources,{escape,url})+attention+
    '<div class="member-home-grid"><section><h3>Next event</h3><p data-member-next-event>Loading events…</p>'+memberButton('events','View events')+'</section>'+
    '<section><h3>Availability</h3><p>Share when you can be on set.</p>'+memberButton('availability','Update availability')+'</section>'+
    (profileGaps.length?'<section><h3>My profile</h3><p>Add your '+escape(profileGaps.join(' and '))+'.</p>'+memberButton('profile','Open profile')+'</section>':'')+
@@ -1080,7 +1082,7 @@ async function load(initial){
   return profile?catalogCard(profile):'<p>This website profile is now linked. Return to People to open the account.</p>';
  };
  const account=s.passwordSet?'':'<section><h2>Set your password</h2><p>Your sign-in name is <strong>'+escape(admin?s.self:s.members[0].email)+'</strong>.</p>'+form('choosePassword',newPassword,'Save my password')+'</section>';
- const updates=s.resources.map(r=>'<section><small>'+escape(new Date(r.created).toLocaleDateString())+' · '+escape(r.type)+'</small><h3>'+escape(r.title)+'</h3>'+(r.type==='PDF'?(r.text?'<p>'+escape(r.text)+'</p>':'')+'<a href="'+escape(url('resource',r.id))+'">Download PDF</a>':'<p>'+escape(r.text)+'</p>')+(admin?form('removeResource','',r.type==='PDF'?'Remove file':'Remove message',r.id):'')+'</section>').join('');
+ const updates=s.resources.filter(r=>!isCallSheet(r)||!admin&&!r.supersededBy).map(r=>'<section><small>'+escape(new Date(r.created).toLocaleDateString())+' · '+escape(r.type)+'</small><h3>'+escape(r.title)+'</h3>'+(r.type==='PDF'?(r.text?'<p>'+escape(r.text)+'</p>':'')+'<a href="'+escape(url('resource',r.id))+'">Download PDF</a>':'<p>'+escape(r.text)+'</p>')+(admin?form('removeResource','',r.type==='PDF'?'Remove file':'Remove message',r.id):'')+'</section>').join('');
  const castAccounts=s.members.filter(m=>!m.adminProfile&&!m.needsEmail);
  // Each count says who it counts, so the numbers can be checked against the lists below.
  const counts='<div class="metrics">'+
@@ -1110,6 +1112,7 @@ async function load(initial){
    '<div data-view="people" data-film-person></div>'+
    '<div data-view="documents"><h3>Paperwork</h3><p>'+(s.test?'Signing is in test mode.':'Live signing is enabled.')+'</p>'+uploadedDocuments+
    '<ul class="people-directory document-list">'+s.members.filter(m=>!m.paperworkExempt).map(m=>'<li class="directory-row"><strong>'+escape(m.name)+'</strong><span>'+escape(paperworkSummary(m))+'</span><button data-open-person="'+escape(m.id)+'">Open paperwork</button></li>').join('')+'</ul><div data-tool-zone="documents"></div></div>'+
+   '<div data-view="callsheets"><h3>Call sheets</h3><div data-tool-zone="callsheets"></div>'+adminCallSheets(s,{escape,url,form})+'</div>'+
    '<div data-view="messages"><h3>Messages &amp; files</h3><div data-tool-zone="messages"></div>'+(office.first?mailPanel:'')+'<h3>Production board</h3>'+updates+'</div>'+
    '<div data-view="calendar"><p>Upcoming events from Outlook. Use the production categories in Outlook to share events with members.</p></div>'+
    '<div data-view="settings">'+(reviews?'<section data-review-list><h3>Review profiles for publication</h3>'+reviews+'</section>':'')+
@@ -1119,7 +1122,7 @@ async function load(initial){
   staging.innerHTML=setup;
   for(const tool of [...staging.children]){
    const action=tool.querySelector('form')?.dataset.action;
-   const zone=['notice','resource'].includes(action)?'messages':action==='master'?'documents':'settings';
+   const zone=action==='callSheet'?'callsheets':['notice','resource'].includes(action)?'messages':action==='master'?'documents':'settings';
    app.querySelector('[data-tool-zone="'+zone+'"]').append(tool);
   }
   applyView();syncOffice();
@@ -1221,6 +1224,7 @@ listen('submit',async e=>{
  if(a==='recoverAgreement'&&f.elements.replaceEnded&&!confirm('Set this ended signing request aside? It stays in SignWell and in the agreement history, and you can then prepare a new agreement.'))return;
  if(a==='practice'&&!confirm(data.practice==='yes'?'Mark this as a practice account? Its public profile comes off the film websites right away.':'Make this a regular account again? It can then be reviewed and published like anyone else.'))return;
  if(a==='deletePerson'&&!confirm('Permanently delete this person from every production? Their account, biography and uploaded headshots will be removed.'))return;
+ if(a==='callSheet'&&!confirm('Post this call sheet and email '+(data.audience==='selected'?'the selected people':'all cast and crew on this production')+' a link to it?'))return;
  if(a==='removeResource'&&!confirm('Remove this from the production board for everyone? Email already delivered about it cannot be recalled.'))return;
  if((a==='revoke'||a==='sendAgreement'||(a==='agreement'&&button.value==='send'))&&!confirm(a==='revoke'?'Revoke this member’s access immediately?':a==='sendAgreement'?'Send this pending contract to its recipients?':'Create a signing request for this person and Heidi?'))return;
  button.disabled=true;message.textContent='';
@@ -1311,10 +1315,11 @@ listen('submit',async e=>{
   }
   if(a==='savePendingPerson')data.productions=new FormData(f).getAll('pendingProduction');
   const targetParams=new URLSearchParams({title:data.title||''});
-  if(a==='resource'&&data.text?.trim())targetParams.set('text',data.text.trim());
+  if((a==='resource'||a==='callSheet')&&data.text?.trim())targetParams.set('text',data.text.trim());
+  if(a==='callSheet')targetParams.set('shootDate',data.shootDate||'');
   if(data.audience){data.recipients=new FormData(f).getAll('recipient');if(data.audience==='selected'&&!data.recipients.length)throw Error('Select at least one recipient.');targetParams.set('audience',data.audience);for(const who of data.recipients)targetParams.append('recipient',who);}
   const actionProduction=(a==='adminTask'?data.actionProduction:f.dataset.production)||selectedProduction;
-  const result=await request(a,data.file||data,id,a==='offline'?'&'+new URLSearchParams({status:data.status}):a==='photo'?'&'+new URLSearchParams({filename:data.file.name}):data.title&&data.file?'&'+targetParams:'',actionProduction);
+  const result=await request(a,data.file||data,id,a==='offline'?'&'+new URLSearchParams({status:data.status}):a==='photo'?'&'+new URLSearchParams({filename:data.file.name}):(data.title||a==='callSheet')&&data.file?'&'+targetParams:'',actionProduction);
   if(a==='agreement'&&data.preview){
    const href=URL.createObjectURL(result),link=document.createElement('a');
    link.href=href;
@@ -1376,7 +1381,7 @@ listen('submit',async e=>{
    return;
   }
   if(a==='prepareOfflineCountersign'){await load();message.textContent=result.created?(result.status==='Draft prepared'?'Heidi’s countersignature draft is prepared.':'SignWell is preparing Heidi’s countersignature draft.')+' Review its status under Documents → Uploaded agreements. No signing request has been sent.':'An existing preparation record was found. Review its status under Documents → Uploaded agreements.';return;}
-  await load();message.textContent=a==='resend'?'New invitation queued. Earlier links for this account are invalid.':a==='invite'?'Invitation queued for email delivery.':a==='savePendingPerson'?'Name saved. Add their email here when you have it.':a==='removePendingPerson'?'Removed from the setup list.':a==='removeResource'?'Removed from the production board.':['login','passwordLogin','activate'].includes(a)?'':a==='logout'?'Signed out.':'Saved.';
+  await load();message.textContent=a==='resend'?'New invitation queued. Earlier links for this account are invalid.':a==='invite'?'Invitation queued for email delivery.':a==='savePendingPerson'?'Name saved. Add their email here when you have it.':a==='removePendingPerson'?'Removed from the setup list.':a==='callSheet'?'Call sheet posted. Emails reach everyone within about 10 minutes.':a==='removeResource'?'Removed from the production board.':['login','passwordLogin','activate'].includes(a)?'':a==='logout'?'Signed out.':'Saved.';
  }catch(e){
   if(a==='memberProfile'||a==='photo'){
    const reason=e.status===401?'Your session ended. Sign in again and retry.':e.status===413?'The photo is too large to upload. Try a smaller copy.':e.status||!(e instanceof TypeError)?e.message:'Check your connection and try again.';
