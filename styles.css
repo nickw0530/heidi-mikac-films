@@ -230,7 +230,8 @@ button{font:inherit}
   border-radius:50%;background:#968b85;
   box-shadow:0 0 0 1px rgba(255,255,255,.07),0 28px 70px rgba(0,0,0,.5);
 }
-.about-second{margin-top:clamp(70px,9vw,120px);padding-top:clamp(70px,9vw,120px);border-top:1px solid #2b2324}
+.about-second{margin-top:clamp(70px,9vw,120px);padding-top:clamp(70px,9vw,120px);border-top:1px solid #2b2324;align-items:start}
+.about-second .about-photo{position:sticky;top:110px;margin-top:20px}
 .about-copy :is(h2,h3){font:400 clamp(52px,6vw,86px)/.97 var(--serif);margin:17px 0 25px}
 .about-copy p a{color:#efe7df;text-decoration:underline;text-decoration-color:var(--red);text-underline-offset:3px}
 .about-copy p a:hover{color:#fff}
@@ -380,6 +381,7 @@ button{font:inherit}
   .film-card-image{aspect-ratio:2/3}
   .film-title{font-size:29px}
   .about-photo img{width:min(100%,340px)}
+  .about-second .about-photo{position:relative;top:auto;margin-top:0}
   .awards-photo{height:275px}
   .studio-block{min-height:390px}
   .socials{grid-template-columns:1fr}
