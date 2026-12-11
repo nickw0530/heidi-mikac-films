@@ -192,6 +192,31 @@ test('a call sheet can cover a range of shoot days',async()=>{
  for(const endDate of ['2026-12-10','2026-12-11','2027-01-20','nope'])assert.equal((await post({shootDate:'2026-12-11',endDate,audience:'all'})).status,400,endDate);
 });
 
+test('editing the note saves it and emails the same people again',async()=>{
+ const context=await fixture();
+ const posted=await post({shootDate:'2026-12-11',endDate:'2026-12-13',audience:'selected',recipient:actor,text:'Call 7am.'});
+ const id=posted.data.id;context.mail.length=0;
+ const edited=await call('editCallSheetNote',{body:{id,text:'Call moved to 8am.'}});
+ assert.equal(edited.status,200,JSON.stringify(edited.data));assert.equal(edited.data.notified,1);
+ assert.equal(context.mail.length,1);
+ const [,member,event,subject,text,,options]=context.mail[0];
+ assert.equal(member.id,actor);assert.equal(event,id+'/note/'+(await context.store.get('resources/'+id)).noteUpdated,'A new email, not a repeat of the first.');
+ assert.equal(subject,'Updated note · Call sheet · Fri, Dec 11 to Sun, Dec 13 · Written in the Dark');
+ assert.ok(text.startsWith('Production updated the note on your Written in the Dark call sheet for Friday, December 11 to Sunday, December 13:\n\nCall moved to 8am.\n\nhttps://heidimikacfilms.com/call-sheet/'),text);
+ assert.deepEqual(options,{resourceKey:'resources/'+id,production:dark});
+ assert.ok((await openLink(linkToken(context.mail[0]))).data.toString().includes('Call sheet'));
+ assert.equal((await context.store.get('resources/'+id)).text,'Call moved to 8am.');
+ assert.equal((await call('editCallSheetNote',{body:{id,text:'Call moved to 8am.'}})).status,400,'An unchanged note sends nothing.');
+ assert.equal((await call('editCallSheetNote',{body:{id,text:'x'},who:'actor'})).status,403);
+ const cleared=await call('editCallSheetNote',{body:{id,text:''}});
+ assert.equal(cleared.status,200);assert.equal((await context.store.get('resources/'+id)).text,undefined);
+ assert.ok(context.mail.at(-1)[4].startsWith('Production removed the note'));
+ const newer=await post({shootDate:'2026-12-11',endDate:'2026-12-13',audience:'all'});
+ assert.equal((await call('editCallSheetNote',{body:{id,text:'Old one'}})).status,409,'Only the newest revision can be edited.');
+ const card=adminCallSheets((await call('home')).data,{escape:String,url:(a,i)=>'?'+a+'='+i,form:(a,f,b,i)=>'<form data-action="'+a+'" data-id="'+i+'">'+f+b+'</form>',today:'2026-12-11'});
+ assert.ok(card.includes('data-action="editCallSheetNote" data-id="'+newer.data.id+'"'));
+});
+
 test('shoot dates are real calendar days',()=>{
  assert.ok(validShootDate('2027-01-09'));
  for(const value of ['2027-1-9','2027-13-01','2027-02-29','',null,'2027-01-09T00:00'])assert.equal(validShootDate(value),false,String(value));

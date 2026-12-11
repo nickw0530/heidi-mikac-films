@@ -50,6 +50,19 @@ export function callSheetEmail({film,shootDate,endDate,revision,note,link}){
  return {subject,text};
 }
 
+// Sent to the same people when production edits the note after posting.
+export function callSheetNoteEmail({film,shootDate,endDate,revision,note,link}){
+ const day=shootRangeLabel(shootDate,endDate);
+ const subject='Updated note · Call sheet · '+shootRangeLabel(shootDate,endDate,'short')+(revision>1?' · Revision '+revision:'')+' · '+film;
+ const text=[
+  note?'Production updated the note on your '+film+' call sheet for '+day+':':'Production removed the note from your '+film+' call sheet for '+day+'. The call sheet itself hasn’t changed.',
+  note,
+  link,
+  'This link opens the newest version of this call sheet, no sign-in needed. It’s also on your Film Portal home page.'
+ ].filter(Boolean).join('\n\n');
+ return {subject,text};
+}
+
 // Opening the email link or downloading it in the portal counts as seen.
 export async function recordCallSheetOpen(rawStore,production,id,member){
  const key=callSheetOpenPrefix(production,id)+member;

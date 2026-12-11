@@ -1,7 +1,7 @@
 import {AGREEMENT_CYCLE,currentAgreementKey} from '../lib/agreement-cycle.mjs';
 import {manualAgreementKey,resourceTrackingKey,normalizePaperworkReason,manualPaperworkStatus,readAgreementTracking} from '../lib/paperwork.mjs';
 import {COUNTERSIGN_EMAIL} from '../lib/signing.mjs';
-import {isCallSheet,validShootDate,validShootRange,callSheetTitle,createCallSheetLink,callSheetEmail,callSheetLinkKey,recordCallSheetOpen,callSheetOpens,clearCallSheetOpens,callSheetNotice} from '../lib/call-sheets.mjs';
+import {isCallSheet,validShootDate,validShootRange,callSheetTitle,createCallSheetLink,callSheetEmail,callSheetNoteEmail,callSheetLinkKey,recordCallSheetOpen,callSheetOpens,clearCallSheetOpens,callSheetNotice} from '../lib/call-sheets.mjs';
 import {isPractice,practiceName} from '../lib/practice.mjs';
 import {adminActions} from '../lib/admin-actions.mjs';
 import {adminProfileCandidates,adminProfileOwner,adminProfilesKey,loadAdminProfiles} from '../lib/admin-profiles.mjs';
@@ -1601,6 +1601,29 @@ export default async function handle(req, context) {
       await enqueue(store,m,id,subject,text,0,{resourceKey:scoped('resources/'+id),production:productionId});
     }
     return json({ok:true,id,revision,notified:notified.length,...(production?{}:{previewLinks})});
+  }
+  if(action==='editCallSheetNote'&&post){
+    onlyAdmin();requireThat(uuid.test(uid),'Invalid call sheet.');
+    const sheet=await get('resources/'+uid);
+    requireThat(isCallSheet(sheet),'This call sheet was removed.',404);
+    requireThat(!sheet.supersededBy,'Edit the newest revision of this call sheet.',409);
+    requireThat(typeof body.text==='string','Enter the note.');
+    const note=body.text.trim();
+    requireThat(note.length<=1000,'Keep the note within 1,000 characters.');
+    requireThat(note!==(sheet.text||''),'The note hasn’t changed.');
+    const {text,...rest}=sheet,edited=Date.now();
+    await set('resources/'+uid,{...rest,...(note?{text:note}:{}),noteUpdated:edited});
+    // The same people it went to, as long as they are still on the production and still shared.
+    const roster=(await list('members/')).filter(m=>active(m)&&assignments(m)[productionId]&&m.email);
+    const people=roster.filter(m=>(sheet.recipients||[]).includes(m.id)&&(!sheet.audience||sheet.audience.includes(m.id)));
+    const origin=production?'https://heidimikacfilms.com':url.origin;
+    for(const m of people){
+      const link=await createCallSheetLink(rawStore,{origin,production:productionId,resource:uid,member:m.id,shootDate:sheet.shootDate,endDate:sheet.endDate});
+      if(!production)continue;
+      const mail=callSheetNoteEmail({film,shootDate:sheet.shootDate,endDate:sheet.endDate,revision:sheet.revision||1,note,link});
+      await enqueue(store,m,uid+'/note/'+edited,mail.subject,mail.text,0,{resourceKey:scoped('resources/'+uid),production:productionId});
+    }
+    return json({ok:true,notified:people.length});
   }
   if(['resource','master'].includes(action)&&post){
     onlyAdmin();

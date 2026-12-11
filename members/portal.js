@@ -1224,6 +1224,7 @@ listen('submit',async e=>{
  if(a==='recoverAgreement'&&f.elements.replaceEnded&&!confirm('Set this ended signing request aside? It stays in SignWell and in the agreement history, and you can then prepare a new agreement.'))return;
  if(a==='practice'&&!confirm(data.practice==='yes'?'Mark this as a practice account? Its public profile comes off the film websites right away.':'Make this a regular account again? It can then be reviewed and published like anyone else.'))return;
  if(a==='deletePerson'&&!confirm('Permanently delete this person from every production? Their account, biography and uploaded headshots will be removed.'))return;
+ if(a==='editCallSheetNote'&&!confirm('Save this note and email everyone on this call sheet again?'))return;
  if(a==='callSheet'&&!confirm('Post this call sheet and email '+(data.audience==='selected'?'the selected people':'everyone on '+(lastState?.film||'this production'))+' a link to it?'))return;
  if(a==='removeResource'&&!confirm('Remove this from the production board for everyone? Email already delivered about it cannot be recalled.'))return;
  if((a==='revoke'||a==='sendAgreement'||(a==='agreement'&&button.value==='send'))&&!confirm(a==='revoke'?'Revoke this member’s access immediately?':a==='sendAgreement'?'Send this pending contract to its recipients?':'Create a signing request for this person and Heidi?'))return;
@@ -1381,7 +1382,7 @@ listen('submit',async e=>{
    return;
   }
   if(a==='prepareOfflineCountersign'){await load();message.textContent=result.created?(result.status==='Draft prepared'?'Heidi’s countersignature draft is prepared.':'SignWell is preparing Heidi’s countersignature draft.')+' Review its status under Documents → Uploaded agreements. No signing request has been sent.':'An existing preparation record was found. Review its status under Documents → Uploaded agreements.';return;}
-  await load();message.textContent=a==='resend'?'New invitation queued. Earlier links for this account are invalid.':a==='invite'?'Invitation queued for email delivery.':a==='savePendingPerson'?'Name saved. Add their email here when you have it.':a==='removePendingPerson'?'Removed from the setup list.':a==='callSheet'?'Call sheet posted. Emails reach everyone within about 10 minutes.':a==='removeResource'?'Removed from the production board.':['login','passwordLogin','activate'].includes(a)?'':a==='logout'?'Signed out.':'Saved.';
+  await load();message.textContent=a==='resend'?'New invitation queued. Earlier links for this account are invalid.':a==='invite'?'Invitation queued for email delivery.':a==='savePendingPerson'?'Name saved. Add their email here when you have it.':a==='removePendingPerson'?'Removed from the setup list.':a==='callSheet'?'Call sheet posted. Emails reach everyone within about 10 minutes.':a==='editCallSheetNote'?'Note saved. The update email reaches everyone within about 10 minutes.':a==='removeResource'?'Removed from the production board.':['login','passwordLogin','activate'].includes(a)?'':a==='logout'?'Signed out.':'Saved.';
  }catch(e){
   if(a==='memberProfile'||a==='photo'){
    const reason=e.status===401?'Your session ended. Sign in again and retry.':e.status===413?'The photo is too large to upload. Try a smaller copy.':e.status||!(e instanceof TypeError)?e.message:'Check your connection and try again.';

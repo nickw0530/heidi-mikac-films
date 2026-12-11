@@ -76,3 +76,4 @@ form output.profile-save-error { color: #ffc4cb; }
 .audience-choice>label{display:flex;align-items:center;gap:8px;margin:8px 0}
 .audience-choice input[type=radio]{width:auto;display:inline;margin:0;accent-color:#ce8189}
 .call-sheet-dates{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:0 16px}
+.call-sheet-updated{display:block;margin-top:6px;color:#e0cbd4;font-size:13px}
