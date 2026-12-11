@@ -170,11 +170,6 @@ button{font:inherit}
   .supporter-strip .supporter-credit-name{font-size:24px}
   .supporter-strip .supporter-credit-amount{font-size:16px}
 }
-@media(prefers-reduced-motion:reduce){
-  .supporter-strip .supporter-roll{animation:none!important;transform:none!important;will-change:auto}
-  .supporter-strip .supporter-names[aria-hidden="true"]{display:none}
-  .supporter-strip .supporter-viewport{overflow-y:auto}
-}
 
 .section{padding:104px 0}
 .eyebrow{font:700 14px/1.6 var(--sans);letter-spacing:.12em;text-transform:uppercase;color:#cfc0b7}

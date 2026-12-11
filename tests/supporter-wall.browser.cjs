@@ -68,7 +68,7 @@ const sdk=`window.paypal={Buttons:config=>({render:async target=>{const button=d
   assert.ok(await desktop.locator('[data-supporter-viewport]').evaluate(node=>node.scrollTop>0));
   await desktop.locator('[data-supporter-viewport]').evaluate(node=>{node.scrollTop=0;});
   await desktop.locator('#supporters').screenshot({path:path.join(screenshotDir,'hmf-supporter-wall-desktop.png')});
-  await desktop.getByRole('button',{name:'Resume credits',exact:true}).click();
+  await desktop.getByRole('button',{name:'Play credits',exact:true}).click();
   assert.equal(await desktop.getByRole('button',{name:'Pause credits',exact:true}).evaluate(node=>document.activeElement===node),true);
   assert.equal(await desktop.locator('[data-supporter-roll]').evaluate(node=>getComputedStyle(node).animationPlayState),'running','Resume runs immediately while the control retains focus outside the credit viewport.');
   await desktop.locator('[data-product="blu-ray"] [data-add]').click();
@@ -125,8 +125,9 @@ const sdk=`window.paypal={Buttons:config=>({render:async target=>{const button=d
   await mobileHome.locator('#lifetime-supporters').screenshot({path:path.join(screenshotDir,'hmf-lifetime-supporters-mobile.png')});
 
   const reduced=await open({viewport:{width:390,height:844},reducedMotion:'reduce'});
-  assert.equal(await reduced.locator('[data-supporter-roll]').evaluate(node=>getComputedStyle(node).animationName),'none');
-  assert.equal(await reduced.getByRole('button',{name:'Motion reduced'}).isDisabled(),true);
+  // The credits roll for every visitor; reduced-motion settings get the same Pause credits button.
+  assert.notEqual(await reduced.locator('[data-supporter-roll]').evaluate(node=>getComputedStyle(node).animationName),'none');
+  await reduced.getByRole('button',{name:'Pause credits',exact:true}).click();
   assert.equal(await reduced.locator('.supporter-names[aria-hidden]').evaluate(node=>getComputedStyle(node).display),'none');
   assert.equal(await reduced.locator('[data-supporter-viewport]').evaluate(node=>getComputedStyle(node).overflowY),'auto');
   await reduced.locator('[data-supporter-viewport]').evaluate(node=>{node.scrollTop=node.scrollHeight;});
@@ -134,6 +135,6 @@ const sdk=`window.paypal={Buttons:config=>({render:async target=>{const button=d
   await reduced.locator('[data-supporter-wall]').screenshot({path:path.join(screenshotDir,'hmf-supporter-wall-reduced.png')});
   assert.deepEqual(errors,[]);
   assert.ok(scopes.includes('lifetime')&&scopes.includes('current'));
-  console.log(JSON.stringify({result:'passed',checks:['1440px desktop','390px mobile without overflow','homepage lifetime/current merch scopes stay separate','approved posters/promo/featured artwork preserved','balanced strip placement','compact three-row credits','continuous seamless credits','all 41 supporters accessible','pause and browse','reduced motion static browse','text-only hostile name','all images load','desktop cart and synthetic checkout','name-only checkout with anonymous default','website purchases appear in lifetime credits','mobile shirt size/cart/remove'],screenshots:screenshotDir}));
+  console.log(JSON.stringify({result:'passed',checks:['1440px desktop','390px mobile without overflow','homepage lifetime/current merch scopes stay separate','approved posters/promo/featured artwork preserved','balanced strip placement','compact three-row credits','continuous seamless credits','all 41 supporters accessible','pause and browse','reduced motion still rolls, pause to browse','text-only hostile name','all images load','desktop cart and synthetic checkout','name-only checkout with anonymous default','website purchases appear in lifetime credits','mobile shirt size/cart/remove'],screenshots:screenshotDir}));
  }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exit(1);});
