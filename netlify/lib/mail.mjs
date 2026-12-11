@@ -7,6 +7,26 @@ export const mailReady=()=>Boolean(process.env.RESEND_API_KEY&&process.env.HMF_M
 export const portalUrl='https://heidimikacfilms.com/members/';
 export const TRACKING_KEY='mail-status/tracking';
 const TRACKING_PAUSE=6*3600000;
+export const SENDING_KEY='mail-status/sending';
+// Small indexes so the five-minute worker and the admin page don't read the whole, ever-growing mail log.
+export const PENDING_MAIL_KEY='mail-status/pending',RECENT_MAIL_KEY='mail-status/recent';
+const RECENT_MAIL_SIZE=60,DELIVERY_WATCH=7*86400000;
+async function updateIndex(store,key,change){
+ for(let attempt=0;attempt<5;attempt++){
+  const record=await store.getWithMetadata(key,{type:'json'});
+  const next=change(Array.isArray(record?.data)?record.data:[]);
+  if((await store.setJSON(key,next,record?{onlyIfMatch:record.etag}:{onlyIfNew:true})).modified)return;
+ }
+}
+// The newest mail-log entries for the admin page; falls back to a full read until the index exists.
+export async function recentMailLog(store){
+ const keys=await store.get(RECENT_MAIL_KEY,{type:'json'});
+ const rows=Array.isArray(keys)?await Promise.all(keys.map(key=>store.get(key,{type:'json'}))):
+  await Promise.all((await store.list({prefix:'mail-log/'})).blobs.map(b=>store.get(b.key,{type:'json'})));
+ return rows.filter(Boolean).sort((a,b)=>b.updated-a.updated).slice(0,30);
+}
+const awaitingDelivery=v=>!!v?.providerId&&['Accepted by email provider','delivery_delayed'].includes(v.status)&&Date.now()-v.updated<DELIVERY_WATCH;
+const SEND_PAUSE=30*60000;
 const FILE_SENDS_PER_RUN=3;
 const invitationSubjects=new Set(['Heidi Mikac Films — your Film Portal invitation','Heidi Mikac Films — finish setting up your account','Heidi Mikac Films — your cast & crew invitation','Written in the Dark — your cast & crew invitation','Wherein Lies Continue — your cast & crew invitation','Your invitation to Heidi Mikac Films']);
 const personalNotices=new Set([...invitationSubjects,'Reset your Film Portal password','Reset your portal password','New production task','Document ready for signature','Agreement ready for your signature']);
@@ -52,13 +72,19 @@ export async function deliver(store,{currentCalendarEvent}={}){
  const pace=async()=>{const delay=600-(Date.now()-lastRequest);if(delay>0)await new Promise(r=>setTimeout(r,delay));lastRequest=Date.now();};
  // Email without attachments goes first. A sign-in or signing email is short-lived and must
  // never wait behind a file that is being sent to a whole production.
- for(const withFile of [false,true])for(const {key} of entries){
+ const sending=await store.get(SENDING_KEY,{type:'json'});
+ const paused=sending?.blocked&&Date.now()-sending.at<SEND_PAUSE;
+ send: for(const withFile of [false,true])for(const {key} of (paused?[]:entries)){
   if(processed>=20||Date.now()>deadline-5000)break;
   if(withFile&&sentWithFile>=FILE_SENDS_PER_RUN)break; // Large sends are spread over later runs to stay inside the time limit.
   const record=await store.getWithMetadata(key,{type:'json'}),msg=record?.data;if(!msg||msg.nextAttempt>Date.now()||!!msg.attachmentKey!==withFile)continue;
   const member=!msg.calendarEvent&&['Nick','Heidi'].includes(msg.id)?{id:msg.id}:await store.get('members/'+msg.id,{type:'json'});
   const logKey='mail-log/'+key.split('/')[1];
-  const log=async(status,extra={})=>store.setJSON(logKey,{to:msg.to,subject:msg.subject,updated:Date.now(),status,...extra});
+  const log=async(status,extra={})=>{
+   await store.setJSON(logKey,{to:msg.to,subject:msg.subject,updated:Date.now(),status,...extra});
+   await updateIndex(store,RECENT_MAIL_KEY,keys=>[logKey,...keys.filter(k=>k!==logKey)].slice(0,RECENT_MAIL_SIZE));
+   if(extra.providerId)await updateIndex(store,PENDING_MAIL_KEY,keys=>keys.includes(logKey)?keys:[...keys,logKey]);
+  };
   const invitation=invitationSubjects.has(msg.subject)||!!msg.invitationDigest;
   const inviteDigest=invitation?queuedInvitationDigest(msg):null;
   const currentInvitation=person=>!!inviteDigest&&person?.ticket===inviteDigest&&person.email===msg.to&&!person.revoked&&(!msg.expires||msg.expires>Date.now());
@@ -76,6 +102,8 @@ export async function deliver(store,{currentCalendarEvent}={}){
    const resource=await store.get(msg.resourceKey,{type:'json'});
    const assigned=member.productions??{'written-in-the-dark':{}};
    if(!resource||!Object.hasOwn(assigned,msg.production)||(resource.audience&&!resource.audience.includes(member.id))){await log('Not sent — no longer shared with this person');await store.delete(key);continue;}
+   // A call sheet replaced before its email went out: the newer revision's email covers it.
+   if(resource.kind==='callsheet'&&resource.supersededBy){await log('Not sent — replaced by a newer revision');await store.delete(key);continue;}
   }
   if(msg.calendarEvent||msg.subject==='New event on the production calendar'){
    const state=msg.calendarEvent&&await store.get('calendar/event-state/'+msg.calendarEvent,{type:'json'});
@@ -114,8 +142,16 @@ export async function deliver(store,{currentCalendarEvent}={}){
   }catch{}
   if(response?.ok){
    const sent=await response.json().catch(()=>({}));
+   if(sending?.blocked){await store.delete(SENDING_KEY);sending.blocked=false;}
    if(msg.calendarEvent&&!msg.calendarCancellation)await store.setJSON(calendarReceipt(msg.to,msg.calendarEvent),true,{onlyIfNew:true});
    await log('Accepted by email provider',{providerId:sent.id});await store.delete(key);continue;
+  }
+  // A rejected sending key means nothing can go out. Leave the queue as it is and stop until the
+  // key is fixed, instead of marking every waiting email as failed.
+  if(response?.status===401||response?.status===403){
+   await store.setJSON(key,{...msg,nextAttempt:Date.now()+SEND_PAUSE,lastError:'Email provider rejected the sending key ('+response.status+')'});
+   await store.setJSON(SENDING_KEY,{blocked:true,status:response.status,at:Date.now()});
+   break send;
   }
   const attempts=(msg.attempts||0)+1,retry=!response||response.status===429||response.status>=500;
   const error=response?'Email provider returned '+response.status:'Email provider did not respond';
@@ -125,8 +161,13 @@ export async function deliver(store,{currentCalendarEvent}={}){
  // Check recent provider acceptances for delivered/bounced/complained status.
  let tracking=await store.get(TRACKING_KEY,{type:'json'});
  if(tracking?.blocked&&Date.now()-tracking.at<TRACKING_PAUSE)return;
- const logs=await Promise.all((await store.list({prefix:'mail-log/'})).blobs.map(async b=>({key:b.key,value:await store.get(b.key,{type:'json'})})));
- for(const {key,value:v} of logs.filter(x=>x.value?.providerId&&['Accepted by email provider','delivery_delayed'].includes(x.value.status)&&Date.now()-x.value.updated<7*86400000).sort((a,b)=>(a.value.lastProviderCheck||0)-(b.value.lastProviderCheck||0)).slice(0,10)){
+ // Only emails still waiting for a delivery result are read. The first run after this change builds the list once.
+ const indexed=await store.get(PENDING_MAIL_KEY,{type:'json'});
+ const watchKeys=Array.isArray(indexed)?indexed:(await store.list({prefix:'mail-log/'})).blobs.map(b=>b.key);
+ const logs=await Promise.all(watchKeys.map(async key=>({key,value:await store.get(key,{type:'json'})})));
+ const latest=new Map(logs.map(x=>[x.key,x.value]));
+ const settle=()=>updateIndex(store,PENDING_MAIL_KEY,keys=>[...new Set([...(Array.isArray(indexed)?[]:watchKeys),...keys])].filter(k=>!latest.has(k)||awaitingDelivery(latest.get(k))));
+ for(const {key,value:v} of logs.filter(x=>awaitingDelivery(x.value)).sort((a,b)=>(a.value.lastProviderCheck||0)-(b.value.lastProviderCheck||0)).slice(0,10)){
   if(Date.now()>deadline-5000)break;
   try{await pace();const r=await fetch('https://api.resend.com/emails/'+encodeURIComponent(v.providerId),{signal:AbortSignal.timeout(5000),headers:{Authorization:'Bearer '+process.env.RESEND_API_KEY}});
    if(r.status===401||r.status===403){
@@ -134,11 +175,12 @@ export async function deliver(store,{currentCalendarEvent}={}){
     // record it once for the admin page and stop asking until the pause ends.
     await store.setJSON(TRACKING_KEY,{blocked:true,status:r.status,at:Date.now()});break;
    }
-   if(!r.ok){await store.setJSON(key,{...v,lastProviderCheck:Date.now(),error:'Delivery status unavailable (Resend returned '+r.status+').'});continue;}
+   if(!r.ok){await store.setJSON(key,{...v,lastProviderCheck:Date.now(),error:'Delivery status unavailable (Resend returned '+r.status+').'});latest.set(key,{...v,lastProviderCheck:Date.now()});continue;}
    if(tracking?.blocked){await store.delete(TRACKING_KEY);tracking=null;}
    const data=await r.json();
    // Opened or clicked means it arrived; record it as delivered so it stops being re-checked.
    const event=['opened','clicked'].includes(data.last_event)?'delivered':data.last_event;
-   const status=['delivered','bounced','complained','failed','suppressed','delivery_delayed'].includes(event)?event:v.status;await store.setJSON(key,{...v,status,error:null,lastProviderCheck:Date.now(),updated:status===v.status?v.updated:Date.now()});}catch{}
+   const status=['delivered','bounced','complained','failed','suppressed','delivery_delayed'].includes(event)?event:v.status;await store.setJSON(key,{...v,status,error:null,lastProviderCheck:Date.now(),updated:status===v.status?v.updated:Date.now()});latest.set(key,{...v,status,updated:status===v.status?v.updated:Date.now()});}catch{}
  }
+ await settle();
 }

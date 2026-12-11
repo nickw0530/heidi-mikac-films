@@ -10,4 +10,5 @@ export default async function(req,context){
  const groups=await Promise.all(productions.map(async([production,name])=>({production,name,actions:await adminActions(store,production,{refresh:true})})));
  await notifyAdmins(store,groups);
 }
-export const config={schedule:'*/5 * * * *'};
+// Every 15 minutes: an admin's countersign notice can arrive up to 15 minutes after the actor signs.
+export const config={schedule:'*/15 * * * *'};

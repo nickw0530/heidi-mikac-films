@@ -28,7 +28,7 @@ export async function reportSnapshot({store,productionId,film,catalog,assignment
   const agreement=agreementMap.get(member.id),status=!agreement?.cleared&&agreement?.status;
   const agreementStatus=assigned?(adminProfile?(status==='Complete'?'Complete':'Document N/A'):manualPaperworkStatus(currentTracking)||status||'No agreement on file'):'Not assigned';
   const openTasks=assigned&&!adminProfile?taskRecords.filter(row=>row.key.startsWith(scope(productionId)+'tasks/'+member.id+'/')&&!row.value.done).map(row=>safe(row.value.title)):[];
-  const documents=assigned?[{title:'Current agreement',status:agreementStatus},...resources.map(row=>row.value).filter(resource=>resource.type==='PDF'&&(!resource.audience||resource.audience.includes(member.id))).map(resource=>{
+  const documents=assigned?[{title:'Current agreement',status:agreementStatus},...resources.map(row=>row.value).filter(resource=>resource.type==='PDF'&&resource.kind!=='callsheet'&&(!resource.audience||resource.audience.includes(member.id))).map(resource=>{
    const tracked=manualPaperworkStatus(trackingMap.get(resourceTrackingKey(productionId,member.id,resource.id)));
    return {title:safe(resource.title),status:tracked||(adminProfile?'Document N/A':'Outstanding')};
   })]:[];

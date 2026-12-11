@@ -1,7 +1,7 @@
 import {isPractice} from './practice.mjs';
 import {createHash} from 'node:crypto';
 import {enqueue,portalUrl} from './mail.mjs';
-import {COUNTERSIGN_EMAIL,refreshAgreement,SIGNING_REFRESH_INTERVAL,ENDED_STATUSES,transientSyncError} from './signing.mjs';
+import {COUNTERSIGN_EMAIL,refreshAgreement,SIGNING_REFRESH_INTERVAL,SCHEDULED_SIGNING_REFRESH,ENDED_STATUSES,transientSyncError} from './signing.mjs';
 import {AGREEMENT_CYCLE,currentAgreementPrefix,currentAgreementKey} from './agreement-cycle.mjs';
 import {manualAgreementKey,readAgreementTracking} from './paperwork.mjs';
 import {adminProfileOwner,loadAdminProfiles} from './admin-profiles.mjs';
@@ -35,8 +35,8 @@ export async function adminActions(store,production,{refresh=false,members,membe
  const agreements=await Promise.all(agreementReads);
  if(refresh){
   // Oldest checked documents go first. Two short batches leave time for the notification pass.
-  const now=Date.now(),cutoff=now-SIGNING_REFRESH_INTERVAL;
-  const due=agreements.filter(({a})=>a?.id&&!a.cleared&&a.status!=='Complete'&&!(a.sendLeaseUntil>now)&&(a.checkedAt||0)<=cutoff)
+  const now=Date.now(),cutoff=now-SCHEDULED_SIGNING_REFRESH;
+  const due=agreements.filter(({a})=>a?.id&&!a.cleared&&a.status!=='Complete'&&!ENDED_STATUSES.has(a.providerStatus)&&!(a.sendLeaseUntil>now)&&(a.checkedAt||0)<=cutoff)
    .sort((x,y)=>(x.a.checkedAt||0)-(y.a.checkedAt||0)||(x.a.created||0)-(y.a.created||0)).slice(0,4);
   for(let i=0;i<due.length;i+=2){
    await Promise.all(due.slice(i,i+2).map(async row=>{

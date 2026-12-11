@@ -8,6 +8,7 @@ const digest=value=>createHash('sha256').update(value).digest('hex');
 export const callSheetLinkKey=token=>'call-sheet-links/'+digest(token);
 export const callSheetOpenPrefix=(production,id)=>'call-sheet-opens/'+production+'/'+id+'/';
 export const isCallSheet=resource=>resource?.kind==='callsheet';
+export const callSheetMovedKey=(production,id)=>'call-sheet-moved/'+production+'/'+id;
 
 export function validShootDate(value){
  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
@@ -43,6 +44,19 @@ export function callSheetEmail({film,shootDate,endDate,revision,note,link}){
  const subject='Call sheet · '+shootRangeLabel(shootDate,endDate,'short')+(revision>1?' · Revision '+revision:'')+' · '+film;
  const text=[
   revision>1?'Revision '+revision+' of the '+film+' call sheet for '+day+' is ready. It replaces the earlier version.':'Your '+film+' call sheet for '+day+' is ready.',
+  note,
+  link,
+  'This link opens the newest version of this call sheet, no sign-in needed. It’s also on your Film Portal home page.'
+ ].filter(Boolean).join('\n\n');
+ return {subject,text};
+}
+
+// Sent to the same people when production edits the note after posting.
+export function callSheetNoteEmail({film,shootDate,endDate,revision,note,link}){
+ const day=shootRangeLabel(shootDate,endDate);
+ const subject='Updated note · Call sheet · '+shootRangeLabel(shootDate,endDate,'short')+(revision>1?' · Revision '+revision:'')+' · '+film;
+ const text=[
+  note?'Production updated the note on your '+film+' call sheet for '+day+':':'Production removed the note from your '+film+' call sheet for '+day+'. The call sheet itself hasn’t changed.',
   note,
   link,
   'This link opens the newest version of this call sheet, no sign-in needed. It’s also on your Film Portal home page.'

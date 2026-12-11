@@ -113,6 +113,19 @@ function promoPlaybackStatus(frame) {
   return status;
 }
 
+// If a browser holds back muted autoplay, the visitor's first tap or key press anywhere
+// outside the video controls starts it. The controls keep their own Play and Pause.
+function retryOnFirstGesture(run) {
+  const retry = event => {
+    if (event?.target?.closest?.(".promo-controls")) return;
+    document.removeEventListener("pointerdown", retry);
+    document.removeEventListener("keydown", retry);
+    run();
+  };
+  document.addEventListener("pointerdown", retry);
+  document.addEventListener("keydown", retry);
+}
+
 function mountYouTubePlayer(frame, motion, sound, youtubeId, autoplay) {
   const host = document.createElement("div");
   host.className = "promo-youtube";
@@ -167,7 +180,7 @@ function mountYouTubePlayer(frame, motion, sound, youtubeId, autoplay) {
       readyTimer = setTimeout(failed, 12000);
       player = new api.Player(target, {
         width: "100%", height: "100%", videoId: youtubeId,
-        playerVars: {autoplay: 0, controls: 0, disablekb: 1, fs: 0, cc_load_policy: 1, enablejsapi: 1, playsinline: 1, loop: 1, playlist: youtubeId, origin: location.origin},
+        playerVars: {autoplay: 0, mute: 1, controls: 0, disablekb: 1, fs: 0, cc_load_policy: 1, enablejsapi: 1, playsinline: 1, loop: 1, playlist: youtubeId, origin: location.origin},
         events: {
           onReady: event => {
             if (current !== generation) return;
@@ -184,7 +197,7 @@ function mountYouTubePlayer(frame, motion, sound, youtubeId, autoplay) {
             iframe.setAttribute("inert", "");
             event.target.mute();
             paint();
-            if (!automatic || !matchMedia("(prefers-reduced-motion: reduce)").matches) play();
+            play();
           },
           onAutoplayBlocked: () => {
             if (current !== generation) return;
@@ -192,6 +205,7 @@ function mountYouTubePlayer(frame, motion, sound, youtubeId, autoplay) {
             status.hidden = false;
             status.textContent = "Playback is paused. Select Play preview to start it.";
             paint();
+            if (automatic) retryOnFirstGesture(() => { if (current === generation && ready && !playing) { try { play(); } catch {} } });
           },
           onStateChange: event => {
             if (current !== generation) return;
@@ -244,8 +258,8 @@ function mountPromoVideo(promo, youtubeId, videoPath, options = {}) {
   }
 
   let preview;
-  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const autoplay = !reducedMotion && (options.playback === "autoplay" || options.playback !== "click" && !!previewUrl);
+  // Every visitor gets the muted, looping preview each visit; Pause and Unmute are separate buttons.
+  const autoplay = options.playback === "autoplay" || options.playback !== "click" && !!previewUrl;
   if (previewUrl) {
     preview = document.createElement("video");
     applyPromoPoster(preview, posters);
@@ -353,7 +367,9 @@ async function renderHomepagePromo() {
     promo.hidden = false;
     const preview = promo.querySelector(".promo-player video");
     if (preview?.autoplay) preview.play().catch(() => {
-      // When the browser blocks autoplay, the Play preview button is available.
+      // When the browser blocks autoplay, the Play preview button is available,
+      // and the first tap or key press on the page tries again.
+      retryOnFirstGesture(() => { if (preview.paused && !preview.played.length) preview.play().catch(() => {}); });
     });
   } catch {
     // The site's original banner is the fallback if promo settings are unavailable.

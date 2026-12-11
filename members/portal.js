@@ -1019,7 +1019,7 @@ async function load(initial){
  function personPaperwork(m){
   const tracked=m.paperworkTracking,actual=m.agreement?.cleared?null:m.agreement?.status;
   const downloads=(m.documents||[]).map(d=>'<li><a href="'+escape(url('memberDocument',m.id)+'&'+new URLSearchParams({kind:d.kind,...(d.version?{version:d.version}:{})}))+'">'+escape(d.title)+'</a></li>').join('');
-  const resources=s.resources.filter(d=>d.type==='PDF'&&(!d.audience||d.audience.includes(m.id)));
+  const resources=s.resources.filter(d=>d.type==='PDF'&&!isCallSheet(d)&&(!d.audience||d.audience.includes(m.id)));
   const saved=downloads?'<h5>Saved agreements</h5><ul>'+downloads+'</ul>':'';
   if(m.paperworkExempt){
    const files=resources.length?'<h5>Production documents</h5><ul>'+resources.map(d=>'<li><a href="'+escape(url('resource',d.id))+'">'+escape(d.title)+'</a></li>').join('')+'</ul>':'';
@@ -1052,7 +1052,7 @@ async function load(initial){
   else if(m.needsEmail)theirs='Nothing. They have no email address on file, so no invitation has been sent.';
   else if(!m.activated)theirs='Nothing yet. They were invited but have not set a password.';
   else{
-   const board=s.resources.filter(item=>!item.audience||item.audience.includes(m.id)).length,open=(m.tasks||[]).filter(task=>!task.done).length;
+   const board=s.resources.filter(item=>!isCallSheet(item)&&(!item.audience||item.audience.includes(m.id))).length,open=(m.tasks||[]).filter(task=>!task.done).length;
    const agreementNote=m.paperworkTracking?'the agreement requirement as '+trackingLabel(m.paperworkTracking.reason).toLowerCase():m.agreement?.id&&!m.agreement.cleared?'their agreement as “'+signingLabel(m.agreement.status,true)+'”':'no agreement yet';
    theirs='Their own profile, '+plural(board,'message or file','messages and files')+' on the production board, '+plural(open,'open task','open tasks')+', and '+agreementNote+'.';
   }
@@ -1224,8 +1224,10 @@ listen('submit',async e=>{
  if(a==='recoverAgreement'&&f.elements.replaceEnded&&!confirm('Set this ended signing request aside? It stays in SignWell and in the agreement history, and you can then prepare a new agreement.'))return;
  if(a==='practice'&&!confirm(data.practice==='yes'?'Mark this as a practice account? Its public profile comes off the film websites right away.':'Make this a regular account again? It can then be reviewed and published like anyone else.'))return;
  if(a==='deletePerson'&&!confirm('Permanently delete this person from every production? Their account, biography and uploaded headshots will be removed.'))return;
+ if(a==='editCallSheetNote'&&!confirm('Save this note and email everyone on this call sheet again?'))return;
  if(a==='callSheet'&&!confirm('Post this call sheet and email '+(data.audience==='selected'?'the selected people':'everyone on '+(lastState?.film||'this production'))+' a link to it?'))return;
- if(a==='removeResource'&&!confirm('Remove this from the production board for everyone? Email already delivered about it cannot be recalled.'))return;
+ if(a==='removeResource'&&f.closest('.call-sheet-card')&&!confirm('Remove this call sheet for everyone? Links in its emails will open the revision it replaced, if there is one. Email already delivered cannot be recalled.'))return;
+ if(a==='removeResource'&&!f.closest('.call-sheet-card')&&!confirm('Remove this from the production board for everyone? Email already delivered about it cannot be recalled.'))return;
  if((a==='revoke'||a==='sendAgreement'||(a==='agreement'&&button.value==='send'))&&!confirm(a==='revoke'?'Revoke this member’s access immediately?':a==='sendAgreement'?'Send this pending contract to its recipients?':'Create a signing request for this person and Heidi?'))return;
  button.disabled=true;message.textContent='';
  if(inviteEmail)inviteEmail.disabled=true;
@@ -1381,7 +1383,7 @@ listen('submit',async e=>{
    return;
   }
   if(a==='prepareOfflineCountersign'){await load();message.textContent=result.created?(result.status==='Draft prepared'?'Heidi’s countersignature draft is prepared.':'SignWell is preparing Heidi’s countersignature draft.')+' Review its status under Documents → Uploaded agreements. No signing request has been sent.':'An existing preparation record was found. Review its status under Documents → Uploaded agreements.';return;}
-  await load();message.textContent=a==='resend'?'New invitation queued. Earlier links for this account are invalid.':a==='invite'?'Invitation queued for email delivery.':a==='savePendingPerson'?'Name saved. Add their email here when you have it.':a==='removePendingPerson'?'Removed from the setup list.':a==='callSheet'?'Call sheet posted. Emails reach everyone within about 10 minutes.':a==='removeResource'?'Removed from the production board.':['login','passwordLogin','activate'].includes(a)?'':a==='logout'?'Signed out.':'Saved.';
+  await load();message.textContent=a==='resend'?'New invitation queued. Earlier links for this account are invalid.':a==='invite'?'Invitation queued for email delivery.':a==='savePendingPerson'?'Name saved. Add their email here when you have it.':a==='removePendingPerson'?'Removed from the setup list.':a==='callSheet'?'Call sheet posted. Emails reach everyone within about 10 minutes.':a==='editCallSheetNote'?'Note saved. The update email reaches everyone within about 10 minutes.':a==='removeResource'?'Removed from the production board.':['login','passwordLogin','activate'].includes(a)?'':a==='logout'?'Signed out.':'Saved.';
  }catch(e){
   if(a==='memberProfile'||a==='photo'){
    const reason=e.status===401?'Your session ended. Sign in again and retry.':e.status===413?'The photo is too large to upload. Try a smaller copy.':e.status||!(e instanceof TypeError)?e.message:'Check your connection and try again.';
@@ -1398,7 +1400,7 @@ listen('submit',async e=>{
 // Documents download in place, so a failure shows a readable message instead of a raw error page.
 listen('click',async e=>{
  const link=e.target.closest('a[href]');
- if(!link||!/[?&]action=(memberDocument|resource|offline)(&|$)/.test(link.getAttribute('href'))||link.dataset.busy)return;
+ if(!link||link.target==='_blank'||!/[?&]action=(memberDocument|resource|offline)(&|$)/.test(link.getAttribute('href'))||link.dataset.busy)return;
  e.preventDefault();link.dataset.busy='true';message.textContent='Preparing '+link.textContent.trim()+'…';
  try{
   const response=await fetch(link.href,{cache:'no-store'});
@@ -1703,7 +1705,8 @@ listen('click',e=>{
   else office.openCatalog(open.dataset.openCatalog);
  }
 });
-setInterval(()=>{if(!combined&&lastState&&activeView!=='reports'&&!document.hidden&&!dirty().length&&!availabilityBusy()&&!availabilityOpen()&&!signingSession&&!offlineBulkInProgress)load().catch(()=>{});},300000);
+const videoPlaying=()=>[...document.querySelectorAll('video')].some(video=>!video.paused&&!video.ended);
+setInterval(()=>{if(!combined&&lastState&&activeView!=='reports'&&!document.hidden&&!videoPlaying()&&!dirty().length&&!availabilityBusy()&&!availabilityOpen()&&!signingSession&&!offlineBulkInProgress)load().catch(()=>{});},300000);
 let focusFilm=null;
 function syncOffice(){
  if(!office)return;
