@@ -162,6 +162,16 @@ test('a preview deploy never queues email and hands back its links for checking'
  assert.ok(result.data.previewLinks[0].link.startsWith('https://deploy-preview-1--heidimikacfilms.netlify.app/call-sheet/'));
 });
 
+test('the link works through the /call-sheet/ path the email uses',async()=>{
+ const context=await fixture();
+ await post({shootDate:'2027-01-09',audience:'selected',recipient:actor},pdf('By path'));
+ const link=context.mail[0][4].match(/https:\/\/heidimikacfilms\.com\/call-sheet\/[a-f0-9]{64}/)[0];
+ const response=await handle(new Request(link));
+ assert.equal(response.status,200);
+ assert.ok(Buffer.from(await response.arrayBuffer()).toString().includes('By path'));
+ assert.equal((await handle(new Request('https://heidimikacfilms.com/call-sheet/'+'0'.repeat(64)))).status,404);
+});
+
 test('shoot dates are real calendar days',()=>{
  assert.ok(validShootDate('2027-01-09'));
  for(const value of ['2027-1-9','2027-13-01','2027-02-29','',null,'2027-01-09T00:00'])assert.equal(validShootDate(value),false,String(value));

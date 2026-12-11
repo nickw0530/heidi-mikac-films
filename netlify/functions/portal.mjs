@@ -162,7 +162,10 @@ export default async function handle(req, context) {
  try {
   // Netlify supplies the visitor address; a client cannot set either source.
   const clientAddress=context?.ip||req.headers.get('x-nf-client-connection-ip')||'unknown';
-  const url=new URL(req.url), action=url.searchParams.get('action')||'home';
+  const url=new URL(req.url);
+  // A call sheet link reaches this function through the /call-sheet/ rewrite with its own path.
+  const sheetPath=url.pathname.match(/^\/call-sheet\/([^/]*)\/?$/);
+  const action=sheetPath?'callSheet':url.searchParams.get('action')||'home';
   const production=['heidimikacfilms.com','www.heidimikacfilms.com'].includes(url.hostname);
   let productionId=url.searchParams.get('production')||'written-in-the-dark';
   requireThat(Object.hasOwn(catalogs,productionId),'Unknown production.');
@@ -279,7 +282,7 @@ export default async function handle(req, context) {
   if(!post&&action==='callSheet'){
     // The private link from a call sheet email. It opens without signing in, but only for the
     // person it was sent to, while they are still on the production and the link is current.
-    const linkToken=url.searchParams.get('t')||'';
+    const linkToken=(sheetPath?sheetPath[1]:url.searchParams.get('t'))||'';
     const portalHome=production?portalUrl:url.origin+'/members/';
     const notice=(heading,text,status)=>callSheetNotice(heading,text,status,portalHome);
     const link=/^[a-f0-9]{64}$/.test(linkToken)?await rawStore.get(callSheetLinkKey(linkToken),{type:'json'}):null;
