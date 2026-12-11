@@ -2,14 +2,17 @@
 // Rendering only; the portal passes in its own escape, url and form helpers.
 export const isCallSheet=resource=>resource?.kind==='callsheet';
 export const dayLabel=(date,style='long')=>new Date(date+'T12:00:00Z').toLocaleDateString('en-US',{weekday:style,month:style,day:'numeric',timeZone:'UTC'});
+export const rangeLabel=(r,style='long')=>dayLabel(r.shootDate,style)+(r.endDate?' to '+dayLabel(r.endDate,style):'');
+const lastDay=r=>r.endDate||r.shootDate;
+const sameRange=(a,b)=>a.shootDate===b.shootDate&&(a.endDate||'')===(b.endDate||'');
 export function localToday(now=new Date()){
  return now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0')+'-'+String(now.getDate()).padStart(2,'0');
 }
 // The newest revision of each shoot day, soonest upcoming day first, then past days newest first.
 export function currentCallSheets(resources,today=localToday()){
  const current=(resources||[]).filter(r=>isCallSheet(r)&&!r.supersededBy);
- const upcoming=current.filter(r=>r.shootDate>=today).sort((a,b)=>a.shootDate.localeCompare(b.shootDate));
- const past=current.filter(r=>r.shootDate<today).sort((a,b)=>b.shootDate.localeCompare(a.shootDate));
+ const upcoming=current.filter(r=>lastDay(r)>=today).sort((a,b)=>a.shootDate.localeCompare(b.shootDate));
+ const past=current.filter(r=>lastDay(r)<today).sort((a,b)=>b.shootDate.localeCompare(a.shootDate));
  return {upcoming,past};
 }
 const revisionLabel=r=>(r.revision||1)>1?'Revision '+r.revision:'Original';
@@ -18,8 +21,8 @@ export function memberCallSheetCard(resources,{escape,url,today}){
  const {upcoming,past}=currentCallSheets(resources,today);
  if(!upcoming.length&&!past.length)return '';
  const [next,...later]=upcoming;
- const row=r=>'<li><a href="'+escape(url('resource',r.id))+'" target="_blank" rel="noopener">'+escape(dayLabel(r.shootDate))+'</a><span>'+escape(revisionLabel(r))+'</span></li>';
- const highlight=next?'<div class="call-sheet-next"><small>NEXT SHOOT DAY</small><h3>'+escape(dayLabel(next.shootDate))+'</h3><p>'+escape(revisionLabel(next))+'</p>'+
+ const row=r=>'<li><a href="'+escape(url('resource',r.id))+'" target="_blank" rel="noopener">'+escape(rangeLabel(r))+'</a><span>'+escape(revisionLabel(r))+'</span></li>';
+ const highlight=next?'<div class="call-sheet-next"><small>'+(next.endDate?'NEXT SHOOT DAYS':'NEXT SHOOT DAY')+'</small><h3>'+escape(rangeLabel(next))+'</h3><p>'+escape(revisionLabel(next))+'</p>'+
   (next.text?'<p class="call-sheet-note">'+escape(next.text)+'</p>':'')+
   '<a class="call-sheet-open" href="'+escape(url('resource',next.id))+'" target="_blank" rel="noopener">Open call sheet</a></div>':'<p>No upcoming call sheets yet.</p>';
  const more=[...later,...past];
@@ -35,9 +38,9 @@ export function adminCallSheets(state,{escape,url,form,today}){
   const sent=r.recipients||[],opened=r.opened||{};
   const seen=sent.filter(id=>opened[id]),waiting=sent.filter(id=>!opened[id]);
   const who=list=>list.map(id=>escape(names.get(id)||'Former member')).sort().join(', ')||'Nobody yet';
-  const replaced=sheets.filter(x=>x.shootDate===r.shootDate&&x.id!==r.id).sort((a,b)=>(b.revision||1)-(a.revision||1));
-  return '<article class="call-sheet-card"><small>'+escape(r.shootDate<(today||localToday())?'PAST SHOOT DAY':'SHOOT DAY')+'</small>'+
-   '<h4>'+escape(dayLabel(r.shootDate))+'</h4>'+
+  const replaced=sheets.filter(x=>sameRange(x,r)&&x.id!==r.id).sort((a,b)=>(b.revision||1)-(a.revision||1));
+  return '<article class="call-sheet-card"><small>'+escape((lastDay(r)<(today||localToday())?'PAST ':'')+(r.endDate?'SHOOT DAYS':'SHOOT DAY'))+'</small>'+
+   '<h4>'+escape(rangeLabel(r))+'</h4>'+
    '<p>'+escape(revisionLabel(r))+' · posted '+escape(new Date(r.created).toLocaleDateString('en-US',{month:'short',day:'numeric'}))+(r.audience?' · selected people':' · all cast and crew')+'</p>'+
    (r.text?'<p class="call-sheet-note">'+escape(r.text)+'</p>':'')+
    '<div class="call-sheet-stats"><span><b>'+sent.length+'</b> emailed</span><span><b>'+seen.length+'</b> opened</span></div>'+
