@@ -73,3 +73,5 @@ form output.profile-save-error { color: #ffc4cb; }
 .call-sheet-card details{background:#171719;border-color:#61545c;margin:12px 0}
 .call-sheet-past{margin-top:24px}
 @media(max-width:600px){.call-sheet-card{padding:16px}.call-sheet-card h4{font-size:24px}.call-sheet-open{display:block;text-align:center}}
+.audience-choice>label{display:flex;align-items:center;gap:8px;margin:8px 0}
+.audience-choice input[type=radio]{width:auto;display:inline;margin:0;accent-color:#ce8189}
