@@ -148,14 +148,14 @@ test('blocked YouTube autoplay leaves an enabled Play button without external fa
   assert.equal(f.players.length,1);player.state(1);assert.equal(f.promo.querySelector('.promo-youtube-status').hidden,true);
 });
 
-test('reduced motion overrides both autoplay types while the separate Play button starts a muted inline preview',async()=>{
-  const f=fixture({reduced:true});f.mountPromoVideo(f.promo,id,'',{playback:'autoplay',thumbnail:'1'});
-  assert.equal(f.players.length,0);assert.equal(f.frame.hidden,false);assert.equal(f.frame.querySelector('img').src,`https://i.ytimg.com/vi/${id}/1.jpg`);
-  f.motion.emit('click');await flush();f.players[0].ready();assert.deepEqual(f.players[0].calls,['mute','play']);
+test('autoplay runs for every visitor, including reduced-motion settings, and Pause stays a separate control',async()=>{
+  const f=fixture({reduced:true});f.mountPromoVideo(f.promo,id,'',{playback:'autoplay',thumbnail:'1'});await flush();
+  assert.equal(f.players.length,1);f.players[0].ready();assert.deepEqual(f.players[0].calls,['mute','play']);
+  assert.equal(f.players[0].options.playerVars.mute,1);assert.equal(f.players[0].options.playerVars.loop,1);
+  f.players[0].state(1);f.motion.emit('click');assert.equal(f.players[0].calls.at(-1),'pause');
   const native=fixture({reduced:true});native.mountPromoVideo(native.promo,'f8t4gAIy5t0','',{playback:'autoplay'});
-  assert.equal(native.frame.querySelector('video').autoplay,false);assert.equal(native.frame.querySelector('video').playCalls,0);
-  native.frame.emit('click');assert.equal(native.frame.querySelector('video').playCalls,0);
-  native.motion.emit('click');assert.equal(native.frame.querySelector('video').playCalls,1);
+  const video=native.frame.querySelector('video');assert.equal(video.autoplay,true);assert.equal(video.muted,true);assert.equal(video.loop,true);
+  native.frame.emit('click');assert.equal(video.playCalls,0,'Clicking the picture itself does nothing.');
 });
 
 test('missing max-resolution posters fall back to HQ for HTTP errors and small successful placeholders',()=>{
