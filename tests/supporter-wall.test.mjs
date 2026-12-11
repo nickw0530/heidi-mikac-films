@@ -60,16 +60,18 @@ test('five-second polling updates changed credits without restarting an unchange
   view.mounted.destroy();await view.mounted.refresh();assert.equal(calls,4);
 });
 
-test('pause and reduced-motion choices offer a static browsable list and survive refresh',async()=>{
+test('the credits roll for everyone, and one Pause/Play button gives a static browsable list that survives refresh',async()=>{
   const view=fixture(async()=>Response.json(credits()));await flush();
-  const button=view.elements['[data-supporter-pause]'];button.emit('click');
-  assert.equal(view.wall.dataset.paused,'true');assert.equal(button.attributes['aria-pressed'],'true');
-  assert.equal(button.textContent,'Resume credits');
-  await view.mounted.refresh();assert.equal(view.wall.dataset.paused,'true');
-  button.emit('click');assert.equal(view.wall.dataset.paused,'false');
+  const button=view.elements['[data-supporter-pause]'];
   view.media.matches=true;view.media.emit('change');
-  assert.equal(view.wall.dataset.paused,'true');assert.equal(button.disabled,true);
+  assert.equal(view.wall.dataset.paused,'false','A reduced-motion setting does not stop the credits.');
+  assert.equal(button.textContent,'Pause credits');assert.notEqual(button.disabled,true);
+  button.emit('click');
+  assert.equal(view.wall.dataset.paused,'true');assert.equal(button.attributes['aria-pressed'],'true');
+  assert.equal(button.textContent,'Play credits');
   assert.match(view.elements['[data-supporter-viewport]'].attributes['aria-label'],/Scroll to browse every supporter/);
+  await view.mounted.refresh();assert.equal(view.wall.dataset.paused,'true');
+  button.emit('click');assert.equal(view.wall.dataset.paused,'false');assert.equal(button.textContent,'Pause credits');
   view.mounted.destroy();
 });
 

@@ -29,14 +29,13 @@ export function mountSupporterWall({doc=document,win=window,fetcher=fetch,now=()
   const find=selector=>wall.querySelector(selector);
   const viewport=find('[data-supporter-viewport]'),roll=find('[data-supporter-roll]');
   const empty=find('[data-supporters-empty]'),pause=find('[data-supporter-pause]'),status=find('[data-supporter-status]');
-  const reduced=win.matchMedia?.('(prefers-reduced-motion: reduce)');
   let paused=false,signature=null,pending=false,destroyed=false,controller,lastSuccess=null;
   function motion(){
-    const staticView=paused||reduced?.matches;
-    wall.dataset.paused=String(!!staticView);
+    // The credits roll for every visitor, like the homepage video; one button pauses and plays them.
+    const staticView=paused;
+    wall.dataset.paused=String(staticView);
     pause.setAttribute('aria-pressed',String(paused));
-    pause.disabled=!!reduced?.matches;
-    pause.textContent=reduced?.matches?'Motion reduced':paused?'Resume credits':'Pause credits';
+    pause.textContent=paused?'Play credits':'Pause credits';
     const label=scope==='lifetime'?'Lifetime supporter credits.':'Current campaign supporter credits.';
     viewport.setAttribute('aria-label',label+(staticView?' Scroll to browse every supporter.':' Pause the credits to browse every supporter.'));
   }
@@ -98,7 +97,6 @@ export function mountSupporterWall({doc=document,win=window,fetcher=fetch,now=()
   }
   function visible(){if(doc.visibilityState!=='hidden')void refresh();}
   pause.addEventListener('click',toggle);
-  reduced?.addEventListener?.('change',motion);
   doc.addEventListener('visibilitychange',visible);
   win.addEventListener('hmf-supporters-refresh',refresh);
   win.addEventListener('focus',visible);
@@ -107,7 +105,6 @@ export function mountSupporterWall({doc=document,win=window,fetcher=fetch,now=()
   return {refresh,destroy(){
     destroyed=true;controller?.abort();win.clearInterval(timer);
     pause.removeEventListener('click',toggle);
-    reduced?.removeEventListener?.('change',motion);
     doc.removeEventListener('visibilitychange',visible);
     win.removeEventListener('hmf-supporters-refresh',refresh);
     win.removeEventListener('focus',visible);
