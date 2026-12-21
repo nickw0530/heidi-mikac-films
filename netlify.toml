@@ -21,6 +21,32 @@
   [headers.values]
     Content-Security-Policy = "default-src 'self'; script-src 'self' https://static.signwell.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://heidimikacfilms.com https://writteninthedarkfilm.com https://whereinliescontinue.net https://i.ytimg.com; media-src 'self' https:; connect-src 'self' https://*.signwell.com; frame-src https://signwell.com https://*.signwell.com; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
+# One official address for search engines: every other domain Heidi owns
+# sends visitors (and Google) to heidimikacfilms.com with a permanent 301.
+[[redirects]]
+  from = "https://heidimikac.com/*"
+  to = "https://heidimikacfilms.com/:splat"
+  status = 301
+  force = true
+
+[[redirects]]
+  from = "https://www.heidimikac.com/*"
+  to = "https://heidimikacfilms.com/:splat"
+  status = 301
+  force = true
+
+[[redirects]]
+  from = "https://heidimikacfilms.net/*"
+  to = "https://heidimikacfilms.com/:splat"
+  status = 301
+  force = true
+
+[[redirects]]
+  from = "https://www.heidimikacfilms.net/*"
+  to = "https://heidimikacfilms.com/:splat"
+  status = 301
+  force = true
+
 # Private call sheet links from production email. The portal function checks each link.
 [[redirects]]
   from = "/call-sheet/:token"
